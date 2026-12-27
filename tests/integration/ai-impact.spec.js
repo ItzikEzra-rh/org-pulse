@@ -757,7 +757,7 @@ test.describe('AI Impact Views @ai-impact', () => {
 
   test('autofix bar Jira links use classified issue keys', async ({ page }) => {
     // Demo fixtures are dated April 2026 and fall outside every Autofix time
-    // window, so Ready for AI never renders from live API data. Seed a
+    // window, so Entered Autofix never renders from live API data. Seed a
     // current-window payload so this test always checks the JQL contract.
     const created = new Date().toISOString();
     await page.route('**/api/modules/ai-impact/autofix-data**', async route => {
@@ -806,7 +806,7 @@ test.describe('AI Impact Views @ai-impact', () => {
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
     const readyRow = page.locator('div.flex.items-center.justify-between').filter({
-      has: page.locator('span.text-sm', { hasText: /^Ready for AI$/ })
+      has: page.locator('span.text-sm', { hasText: /^Entered Autofix$/ })
     });
     await expect(readyRow).toHaveCount(1);
     const href = await readyRow.locator('a[href*="jql"]').first().getAttribute('href');

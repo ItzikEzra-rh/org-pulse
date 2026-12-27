@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { computeTeamMetrics, buildTeamTrendData, STATE_OPTIONS, getLastWeekBounds } from '../../../client/components/autofix/autofix-constants.js'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { computeTeamMetrics, buildTeamTrendData, STATE_OPTIONS, TERMINAL_STATES, issueTimestamp, getLastWeekBounds } from '../../../client/components/autofix/autofix-constants.js'
 
 describe('autofix-constants', () => {
   beforeEach(() => {
@@ -11,15 +11,32 @@ describe('autofix-constants', () => {
     vi.useRealTimers()
   })
 
+  describe('issueTimestamp', () => {
+    it('uses terminalAt for terminal states in every window', () => {
+      const issue = { updated: '2026-05-30T00:00:00Z', terminalAt: '2026-04-01T00:00:00Z', pipelineState: 'autofix-merged' }
+      expect(issueTimestamp(issue, false)).toBe(Date.parse('2026-04-01T00:00:00Z'))
+    })
+
+    it('uses terminalAt for autofix-researched', () => {
+      const issue = { updated: '2026-05-30T00:00:00Z', terminalAt: '2026-04-01T00:00:00Z', pipelineState: 'autofix-researched' }
+      expect(issueTimestamp(issue, false)).toBe(Date.parse('2026-04-01T00:00:00Z'))
+    })
+
+    it('falls back to updated for non-terminal issues', () => {
+      const issue = { updated: '2026-05-30T00:00:00Z', created: '2026-01-01T00:00:00Z', terminalAt: null, pipelineState: 'autofix-review' }
+      expect(issueTimestamp(issue, false)).toBe(Date.parse('2026-05-30T00:00:00Z'))
+    })
+  })
+
   describe('computeTeamMetrics', () => {
     it('computes correct metrics for a set of issues', () => {
       const issues = [
-        { key: 'A-1', created: '2026-05-20', pipelineState: 'autofix-merged', issueType: 'Bug' },
-        { key: 'A-2', created: '2026-05-21', pipelineState: 'autofix-review', issueType: 'Bug' },
-        { key: 'A-3', created: '2026-05-22', pipelineState: 'autofix-rejected', issueType: 'Story' },
-        { key: 'A-4', created: '2026-05-23', pipelineState: 'autofix-max-retries', issueType: 'Bug' },
-        { key: 'A-5', created: '2026-05-24', pipelineState: 'triage-pending', issueType: 'Bug' },
-        { key: 'A-6', created: '2026-01-01', pipelineState: 'autofix-merged', issueType: 'Bug' } // outside month window
+        { key: 'A-1', created: '2026-05-20', updated: '2026-05-20', pipelineState: 'autofix-merged', issueType: 'Bug' },
+        { key: 'A-2', created: '2026-05-21', updated: '2026-05-21', pipelineState: 'autofix-review', issueType: 'Bug' },
+        { key: 'A-3', created: '2026-05-22', updated: '2026-05-22', pipelineState: 'autofix-rejected', issueType: 'Story' },
+        { key: 'A-4', created: '2026-05-23', updated: '2026-05-23', pipelineState: 'autofix-max-retries', issueType: 'Bug' },
+        { key: 'A-5', created: '2026-05-24', updated: '2026-05-24', pipelineState: 'triage-pending', issueType: 'Bug' },
+        { key: 'A-6', created: '2026-01-01', updated: '2026-01-01', pipelineState: 'autofix-merged', issueType: 'Bug' } // outside month window
       ]
 
       const result = computeTeamMetrics(issues, 'month')
@@ -33,14 +50,41 @@ describe('autofix-constants', () => {
       expect(result.terminalTotal).toBe(3) // merged + rejected + maxRetries
       expect(result.successRate).toBe(33) // 1/3 = 33%
     })
+
+    it('uses terminalAt for terminal issues in the month window', () => {
+      const issues = [
+        // Updated recently but terminal label added before the window — out
+        { key: 'A-1', created: '2026-01-01', updated: '2026-05-30T00:00:00Z', terminalAt: '2026-01-02T00:00:00Z', pipelineState: 'autofix-merged', issueType: 'Bug' },
+        // Updated before the window but terminal label added recently — in
+        { key: 'A-2', created: '2026-01-01', updated: '2026-01-03T00:00:00Z', terminalAt: '2026-05-28T00:00:00Z', pipelineState: 'autofix-merged', issueType: 'Bug' }
+      ]
+
+      const result = computeTeamMetrics(issues, 'month')
+
+      expect(result.autofixStates.merged).toBe(1)
+      expect(result.windowTotal).toBe(1)
+    })
+
+    it('counts autofix-researched in autofixStates but not in terminalTotal', () => {
+      const issues = [
+        { key: 'A-1', created: '2026-05-20', updated: '2026-05-20', pipelineState: 'autofix-researched', issueType: 'Bug' },
+        { key: 'A-2', created: '2026-05-21', updated: '2026-05-21', pipelineState: 'autofix-merged', issueType: 'Bug' }
+      ]
+
+      const result = computeTeamMetrics(issues, 'month')
+
+      expect(result.autofixStates.researched).toBe(1)
+      expect(result.terminalTotal).toBe(1) // merged only
+      expect(result.successRate).toBe(100)
+    })
   })
 
   describe('buildTeamTrendData', () => {
     it('produces correct weekly buckets for month time window', () => {
       const issues = [
-        { key: 'A-1', created: '2026-05-28', pipelineState: 'autofix-merged' },
-        { key: 'A-2', created: '2026-05-29', pipelineState: 'autofix-review' },
-        { key: 'A-3', created: '2026-05-15', pipelineState: 'triage-pending' }
+        { key: 'A-1', created: '2026-05-28', updated: '2026-05-28', pipelineState: 'autofix-merged' },
+        { key: 'A-2', created: '2026-05-29', updated: '2026-05-29', pipelineState: 'autofix-review' },
+        { key: 'A-3', created: '2026-05-15', updated: '2026-05-15', pipelineState: 'triage-pending' }
       ]
 
       const result = buildTeamTrendData(issues, 'month')
@@ -56,6 +100,17 @@ describe('autofix-constants', () => {
         expect(point).toHaveProperty('review')
       }
     })
+
+    it('uses terminalAt for terminal issues in every window', () => {
+      const issues = [
+        // Updated before the trend window but terminal label added inside it
+        { key: 'A-1', created: '2026-01-01', updated: '2026-01-02', terminalAt: '2026-05-28T00:00:00Z', pipelineState: 'autofix-merged' }
+      ]
+
+      const result = buildTeamTrendData(issues, 'month')
+      const total = result.reduce((sum, point) => sum + point.merged, 0)
+      expect(total).toBe(1)
+    })
   })
 
   describe('computeTeamMetrics with lastWeek', () => {
@@ -63,8 +118,8 @@ describe('autofix-constants', () => {
       const { start, end } = getLastWeekBounds()
       const midLastWeek = new Date(start + (end - start) / 2).toISOString()
       const issues = [
-        { key: 'A-1', created: '2026-01-01', terminalAt: midLastWeek, pipelineState: 'autofix-merged', issueType: 'Bug' },
-        { key: 'A-2', created: midLastWeek, terminalAt: null, pipelineState: 'autofix-review', issueType: 'Bug' }
+        { key: 'A-1', created: '2026-01-01', updated: '2026-01-02', terminalAt: midLastWeek, pipelineState: 'autofix-merged', issueType: 'Bug' },
+        { key: 'A-2', created: midLastWeek, updated: midLastWeek, terminalAt: null, pipelineState: 'autofix-review', issueType: 'Bug' }
       ]
       const result = computeTeamMetrics(issues, 'lastWeek')
       expect(result.autofixStates.merged).toBe(1)
@@ -97,7 +152,17 @@ describe('autofix-constants', () => {
       expect(values).toContain('autofix-merged')
       expect(values).toContain('autofix-rejected')
       expect(values).toContain('autofix-max-retries')
+      expect(values).toContain('autofix-researched')
       expect(values).toContain('autofix-blocked')
+    })
+  })
+
+  describe('TERMINAL_STATES', () => {
+    it('includes autofix-researched', () => {
+      expect(TERMINAL_STATES.has('autofix-researched')).toBe(true)
+      expect(TERMINAL_STATES.has('autofix-merged')).toBe(true)
+      expect(TERMINAL_STATES.has('autofix-rejected')).toBe(true)
+      expect(TERMINAL_STATES.has('autofix-max-retries')).toBe(true)
     })
   })
 })

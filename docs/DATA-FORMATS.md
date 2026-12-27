@@ -9,11 +9,23 @@ server-initiated Jira refresh. The API continues to expose `pipelineState`
 
 AutoFix issue records in the snapshot and the project-qualified
 `sources/autofix/issues.json` artifact carry Jira `created` for display and Jira
-`updated` for reporting windows and trend buckets. In Last Week,
-`terminalAt` takes precedence for terminal issues when present. Rows with
-missing or invalid `updated` are still served in the dataset and count toward
-the all-time total. They need a valid timestamp to enter an Updated-based
-window.
+`updated` for reporting windows and trend buckets. Issue records may also carry
+`terminalAt`: the ISO timestamp of the latest changelog addition of the terminal
+label (`null` when unavailable, e.g. for non-terminal issues). Terminal states
+are `autofix-merged`, `autofix-rejected`, `autofix-max-retries` and
+`autofix-researched`. `terminalAt` takes precedence for terminal issues in every
+window when present; `updated` is the fallback. Non-terminal issues always use
+`updated`. Rows with missing or invalid `updated` are still served in the
+dataset and count toward the all-time total. They need a valid timestamp to
+enter an Updated-based window.
+
+The app's self-refresh drops issues before serving: any issue whose classified
+`pipelineState` is `unknown`, and any non-terminal issue whose normalized
+(trimmed, lowercased) Jira status is inactive — `closed`, `resolved`, `done`,
+`release pending`, `verified` or `on_qa`. Terminal pipeline states are exempt
+from the status filter and are always kept. The same filtering applies before
+changelog (`terminalAt`) fetching, so closed non-terminal issues are not sent
+to Jira at all.
 
 Two optional sidecar-produced status objects accompany the OSAC API response and
 module diagnostics:

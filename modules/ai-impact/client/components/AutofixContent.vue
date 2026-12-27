@@ -56,7 +56,7 @@ const selectedIssueType = ref('all')
 const selectedComponent = ref('all')
 
 const TERMINAL_STATES = new Set([
-  'autofix-merged', 'autofix-rejected', 'autofix-max-retries'
+  'autofix-merged', 'autofix-rejected', 'autofix-max-retries', 'autofix-researched'
 ])
 
 function getLastWeekBounds() {
@@ -70,8 +70,8 @@ function getLastWeekBounds() {
   return { start: lastMonday.getTime(), end: thisMonday.getTime() }
 }
 
-function issueTimestamp(issue, isLastWeek) {
-  if (isLastWeek && TERMINAL_STATES.has(issue.pipelineState) && issue.terminalAt) {
+function issueTimestamp(issue, _isLastWeek) {
+  if (TERMINAL_STATES.has(issue.pipelineState) && issue.terminalAt) {
     return Date.parse(issue.terminalAt)
   }
   return Date.parse(issue.updated)
@@ -247,6 +247,7 @@ const metrics = computed(() => {
     merged: windowIssues.filter(i => i.pipelineState === 'autofix-merged').length,
     rejected: windowIssues.filter(i => i.pipelineState === 'autofix-rejected').length,
     maxRetries: windowIssues.filter(i => i.pipelineState === 'autofix-max-retries').length,
+    researched: windowIssues.filter(i => i.pipelineState === 'autofix-researched').length,
     blocked: windowIssues.filter(i => i.pipelineState === 'autofix-blocked').length,
     forkUserMissing: windowIssues.filter(i => i.pipelineState === 'autofix-fork-user-missing').length
   }
@@ -258,7 +259,8 @@ const metrics = computed(() => {
     i.pipelineState?.startsWith('autofix-') ||
     (Array.isArray(i.labels) && (
       i.labels.includes('jira-autofix') ||
-      i.labels.includes('jira-autofix-candidate')
+      i.labels.includes('jira-autofix-candidate') ||
+      i.labels.includes('jira-autofix-candidate-poc')
     ))
   ).length
   const eligibilityRate = windowIssues.length > 0
@@ -339,6 +341,7 @@ const STATE_OPTIONS = [
   { value: 'autofix-merged', label: 'AI Fix Merged' },
   { value: 'autofix-rejected', label: 'AI Fix Rejected' },
   { value: 'autofix-max-retries', label: 'AI Max Retries' },
+  { value: 'autofix-researched', label: 'AI Researched' },
   { value: 'autofix-blocked', label: 'AI Blocked' },
   { value: 'autofix-fork-user-missing', label: 'Fork Not Installed' }
 ]
@@ -490,6 +493,7 @@ function stateColorClass(state) {
   if (state === 'autofix-pending' || state === 'autofix-ready') return 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-400'
   if (state === 'autofix-rejected') return 'bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-400'
   if (state === 'autofix-max-retries') return 'bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-400'
+  if (state === 'autofix-researched') return 'bg-teal-100 dark:bg-teal-500/20 text-teal-700 dark:text-teal-400'
   if (state === 'autofix-blocked' || state === 'triage-missing-info') return 'bg-yellow-100 dark:bg-yellow-500/20 text-yellow-700 dark:text-yellow-400'
   if (state === 'triage-not-fixable') return 'bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-400'
   if (state === 'triage-stale') return 'bg-gray-100 dark:bg-gray-600/20 text-gray-600 dark:text-gray-400'
@@ -509,7 +513,7 @@ const triageSegments = computed(() => {
   if (!metrics.value) return []
   const v = metrics.value.triageVerdicts
   return [
-    { label: 'Ready for AI', count: v.ready || 0, color: 'bg-green-500', textClass: 'text-green-600 dark:text-green-400', jqlOverride: buildKeysJql(i => (i.pipelineState || '').startsWith('autofix-')) },
+    { label: 'Entered Autofix', count: v.ready || 0, color: 'bg-green-500', textClass: 'text-green-600 dark:text-green-400', jqlOverride: buildKeysJql(i => (i.pipelineState || '').startsWith('autofix-')) },
     { label: 'Missing Info', count: v.missingInfo || 0, color: 'bg-yellow-500', textClass: 'text-yellow-600 dark:text-yellow-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-missing-info') },
     { label: 'Not AI-Fixable', count: v.notFixable || 0, color: 'bg-red-500', textClass: 'text-red-600 dark:text-red-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-not-fixable') },
     { label: 'External Reporter', count: v.external || 0, color: 'bg-purple-500', textClass: 'text-purple-600 dark:text-purple-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-external') },
@@ -533,6 +537,7 @@ const autofixSegments = computed(() => {
     { label: 'Queued for AI', count: a.ready || 0, color: 'bg-gray-400', textClass: 'text-gray-500 dark:text-gray-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'autofix-ready') },
     { label: 'AI Fix Rejected', count: a.rejected || 0, color: 'bg-red-500', textClass: 'text-red-600 dark:text-red-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'autofix-rejected') },
     { label: 'AI Max Retries', count: a.maxRetries || 0, color: 'bg-orange-500', textClass: 'text-orange-600 dark:text-orange-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'autofix-max-retries') },
+    { label: 'AI Researched', count: a.researched || 0, color: 'bg-teal-500', textClass: 'text-teal-600 dark:text-teal-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'autofix-researched') },
     { label: 'AI Blocked', count: a.blocked || 0, color: 'bg-yellow-500', textClass: 'text-yellow-600 dark:text-yellow-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'autofix-blocked') },
     { label: 'Fork Not Installed', count: a.forkUserMissing || 0, color: 'bg-amber-500', textClass: 'text-amber-600 dark:text-amber-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'autofix-fork-user-missing') }
   ].filter(s => s.count > 0)
@@ -586,6 +591,7 @@ function buildHumanAssignedJql() {
                   <tr><td class="font-medium pr-4 py-0.5 whitespace-nowrap">AI Fix Merged</td><td class="text-gray-400 py-0.5">Fix landed successfully</td></tr>
                   <tr><td class="font-medium pr-4 py-0.5 whitespace-nowrap">AI Fix Rejected</td><td class="text-gray-400 py-0.5">MR/PR closed without merge</td></tr>
                   <tr><td class="font-medium pr-4 py-0.5 whitespace-nowrap">AI Max Retries</td><td class="text-gray-400 py-0.5">Bot hit iteration limit, needs human</td></tr>
+                  <tr><td class="font-medium pr-4 py-0.5 whitespace-nowrap">AI Researched</td><td class="text-gray-400 py-0.5">Bot researched the issue</td></tr>
                   <tr><td class="font-medium pr-4 py-0.5 whitespace-nowrap">AI Blocked</td><td class="text-gray-400 py-0.5">Bot stuck, needs human intervention</td></tr>
                 </tbody>
               </table>
@@ -804,7 +810,7 @@ function buildHumanAssignedJql() {
                   </svg>
                   <div class="absolute left-0 top-6 z-20 hidden group-hover:block w-64 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg dark:shadow-gray-900/50 p-3 text-xs text-gray-700 dark:text-gray-300">
                     <div class="space-y-1">
-                      <div class="flex justify-between"><span class="font-medium">Ready for AI</span><span class="text-gray-400">Qualified for autofix</span></div>
+                      <div class="flex justify-between"><span class="font-medium">Entered Autofix</span><span class="text-gray-400">Reached any autofix state, not the current queue</span></div>
                       <div class="flex justify-between"><span class="font-medium">Missing Info</span><span class="text-gray-400">Waiting on reporter</span></div>
                       <div class="flex justify-between"><span class="font-medium">Not AI-Fixable</span><span class="text-gray-400">Not suitable for AI</span></div>
                       <div class="flex justify-between"><span class="font-medium">External Reporter</span><span class="text-gray-400">Needs RH approval</span></div>
@@ -813,6 +819,7 @@ function buildHumanAssignedJql() {
                       <div class="flex justify-between"><span class="font-medium">Deferred to Human</span><span class="text-gray-400">Human is working on it</span></div>
                       <div class="flex justify-between"><span class="font-medium">AI Assessing</span><span class="text-gray-400">Bot is evaluating</span></div>
                     </div>
+                    <p class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 text-[10px] text-gray-400 dark:text-gray-500" title="Entered Autofix counts all issues that reached any autofix state in the selected window — it is not the current queue.">Entered Autofix = every issue that reached any autofix state in the window, not the current queue.</p>
                   </div>
                 </div>
               </h3>
@@ -869,6 +876,7 @@ function buildHumanAssignedJql() {
                       <div class="flex justify-between"><span class="font-medium">Queued for AI</span><span class="text-gray-400">Waiting for bot</span></div>
                       <div class="flex justify-between"><span class="font-medium">AI Fix Rejected</span><span class="text-gray-400">MR closed</span></div>
                       <div class="flex justify-between"><span class="font-medium">AI Max Retries</span><span class="text-gray-400">Bot gave up</span></div>
+                      <div class="flex justify-between"><span class="font-medium">AI Researched</span><span class="text-gray-400">Bot researched the issue</span></div>
                       <div class="flex justify-between"><span class="font-medium">AI Blocked</span><span class="text-gray-400">Needs human help</span></div>
                     </div>
                   </div>
