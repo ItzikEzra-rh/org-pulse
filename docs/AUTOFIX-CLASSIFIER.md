@@ -90,9 +90,9 @@ by the dashboard.
 
 The classifier applies a strict **first-match** precedence cascade. The first
 matching rule wins; later rules are never evaluated for that issue. Status is
-compared normalized (trimmed, lowercased). A "bot" is an assignee **or any
-contributor** (`customfield_10466` display name or username) present in
-`BOT_ACCOUNTS`.
+compared normalized (trimmed, lowercased). A "bot" is a **contributor**
+(`customfield_10466` display name or username) present in `BOT_ACCOUNTS`.
+The assignee is not used to detect the bot.
 
 | Priority | pipelineState | Jira Condition | Status Check | Assignee/Contributor Check |
 |----------|---------------|----------------|--------------|----------------|
@@ -157,25 +157,26 @@ matched:
   before the trigger logic, so e.g. missing-info wins over a human assignee.
 
 - **`triage-human-assigned` is synthetic.** No Jira label maps to it directly.
-  It is derived from a trigger label + non-empty assignee + not a bot (assignee
-  and every contributor checked against `BOT_ACCOUNTS`).
+  It is derived from a trigger label + non-empty assignee + no bot contributor.
+  The bot is not expected to be the assignee; an assignee is treated as human
+  unless `osac-dev-bot` appears in the Contributor field.
 
 ---
 
 ## 3. Bot Account Exclusion
 
-The `BOT_ACCOUNTS` set controls which assignees and contributors are treated
-as bot-assigned:
+The `BOT_ACCOUNTS` set controls which contributors are treated as the bot:
 
 ```js
 const BOT_ACCOUNTS = new Set(['osac-dev-bot']);
 ```
 
-The check uses `displayName` (or `name` for contributors from
-`customfield_10466`), not Jira `accountId`. If any contributor is a bot, the
-issue counts as bot-worked regardless of assignee. An issue with `jira-autofix`,
-is assigned to `osac-dev-bot`, and an open non-`New` status classifies as
-`autofix-ready`; with a closed status it classifies as `unknown`.
+The check uses the Contributor field (`customfield_10466` `displayName` or
+`name`), not Jira `accountId`, and not the assignee. If any contributor is a
+bot, the issue counts as bot-worked regardless of assignee. An issue with
+`jira-autofix`, an assignee, and an open non-`New` status classifies as
+`triage-human-assigned` unless the bot is a contributor. The bot is not
+expected to be the assignee.
 
 ---
 
@@ -263,7 +264,7 @@ These examples are validated by the test suite:
 | `jira-autofix-review` | In Progress | Jane Doe | `autofix-review` | Autofix sub-state labels (rule 7) beat human-assigned |
 | `jira-autofix` | New | any | `autofix-ready` | Trigger + open status, no human assignee |
 | `jira-autofix` | In Progress | Jane Doe | `triage-human-assigned` | Open status, human assignee, not New |
-| `jira-autofix` | In Progress | osac-dev-bot | `autofix-ready` | Bot assignee, trigger with open status |
+| `jira-autofix` | In Progress | osac-dev-bot | `triage-human-assigned` | Assignee present, bot is not a contributor |
 | `jira-autofix` | In Progress | *(none)* | `autofix-ready` | Trigger with open status, no human assignee |
 | `jira-autofix` | Closed | *(none)* | `unknown` | Closed status, no human assignee |
 | `jira-autofix` | Closed | Jane Doe | `triage-human-assigned` | Closed status with human assignee |
@@ -383,11 +384,10 @@ terminal-state segments.
 
 ### Bot Account Identifier
 
-The `triage-human-assigned` JQL requires `assignee != "<accountId>"`. The
-classifier uses `displayName`, but Jira JQL requires `accountId` for assignee
-comparisons. The bot's Jira `accountId` would need to be looked up and
-configured — it is not hardcoded in the current implementation and this
-document does not specify it.
+The `triage-human-assigned` state depends on the Contributor custom field
+(`customfield_10466`) to exclude bot-worked issues. Jira JQL cannot express
+that reliably with an assignee `accountId` comparison, so key-based JQL remains
+the correct drill-down for this state.
 
 ### Current Status
 

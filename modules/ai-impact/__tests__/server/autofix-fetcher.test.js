@@ -130,9 +130,9 @@ describe('classifyIssue', () => {
       .toBe('triage-human-assigned')
   })
 
-  it('does not return human-assigned for a candidate assigned to the bot', () => {
+  it('defers to human when the assignee is not a contributor, even if it is the bot account', () => {
     expect(classifyIssue(['jira-autofix-candidate'], 'In Progress', 'osac-dev-bot'))
-      .toBe('autofix-ready')
+      .toBe('triage-human-assigned')
   })
 
   it('lets progress labels win over jira-autofix-candidate', () => {
@@ -250,8 +250,8 @@ describe('classifyIssue', () => {
     expect(classifyIssue(['jira-autofix'], 'In Progress', 'Jane Doe')).toBe('triage-human-assigned')
   })
 
-  it('does not return human-assigned for bot assignees', () => {
-    expect(classifyIssue(['jira-autofix'], 'In Progress', 'osac-dev-bot')).toBe('autofix-ready')
+  it('treats a bot assignee as human-deferred when the bot is not a contributor', () => {
+    expect(classifyIssue(['jira-autofix'], 'In Progress', 'osac-dev-bot')).toBe('triage-human-assigned')
   })
 
   it('does not return human-assigned without jira-autofix label', () => {

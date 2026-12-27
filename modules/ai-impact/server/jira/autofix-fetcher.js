@@ -103,8 +103,10 @@ function classifyIssue(labels, status, assignee, contributors = []) {
   const labelSet = new Set(labels);
   const normalized = normalizeStatus(status);
   const contributorList = Array.isArray(contributors) ? contributors : [];
-  const isBot = contributorList.some(c => BOT_ACCOUNTS.has(c)) ||
-    (assignee != null && BOT_ACCOUNTS.has(assignee));
+  // Bot identity comes only from the Contributor field. The bot is not
+  // expected to be the assignee; an assignee without bot contribution is
+  // treated as human-deferred when the status is not New.
+  const isBot = contributorList.some(c => BOT_ACCOUNTS.has(c));
   const humanAssignee = Boolean(assignee) && !isBot;
 
   // Terminal autofix states (check first — most specific)
