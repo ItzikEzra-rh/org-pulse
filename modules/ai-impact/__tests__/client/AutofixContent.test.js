@@ -545,4 +545,74 @@ describe('AutofixContent', () => {
       expect(jql).not.toContain('status = "New"')
     })
   })
+
+  describe('stale reminder badge', () => {
+    const staleReminderData = {
+      ...MOCK_DATA,
+      issues: [
+        { key: 'STALE-1', summary: 'stale but already has a verdict', status: 'New', created: daysAgo(2), updated: daysAgo(1), labels: ['jira-triage-stale', 'jira-triage-missing-info'], components: [], pipelineState: 'triage-missing-info' },
+        { key: 'STALE-2', summary: 'stale only', status: 'New', created: daysAgo(2), updated: daysAgo(1), labels: ['jira-triage-stale'], components: [], pipelineState: 'triage-stale' }
+      ]
+    }
+
+    it('renders the reminder badge for a stale-labeled issue with a non-stale pipelineState', () => {
+      const wrapper = mount(AutofixContent, { props: { autofixData: staleReminderData, loading: false, timeWindow: 'month' } })
+      const row = wrapper.findAll('tbody tr').find(r => r.text().includes('STALE-1'))
+      expect(row).toBeTruthy()
+      const badge = row.find('span[title="No update for 14+ days"]')
+      expect(badge.exists()).toBe(true)
+      expect(badge.text()).toBe('stale')
+    })
+
+    it('does not render the reminder badge for a stale-only issue', () => {
+      const wrapper = mount(AutofixContent, { props: { autofixData: staleReminderData, loading: false, timeWindow: 'month' } })
+      const row = wrapper.findAll('tbody tr').find(r => r.text().includes('STALE-2'))
+      expect(row).toBeTruthy()
+      expect(row.find('span[title="No update for 14+ days"]').exists()).toBe(false)
+    })
+
+    it('shows the flagged count note on the Stale legend row', () => {
+      const data = {
+        ...MOCK_DATA,
+        metrics: {
+          ...MOCK_DATA.metrics,
+          triageVerdicts: { ...MOCK_DATA.metrics.triageVerdicts, stale: 1, securityReview: 0, missingInfo: 0, notFixable: 0, external: 0, pending: 0 },
+          staleReminders: 3
+        }
+      }
+      const wrapper = mount(AutofixContent, { props: { autofixData: data, loading: false, timeWindow: 'month' } })
+      const staleRow = wrapper.findAll('[class*="space-y-2.5"] > div').find(r =>
+        r.findAll('span').some(s => s.text() === 'Stale')
+      )
+      expect(staleRow, 'legend row for "Stale"').toBeTruthy()
+      expect(staleRow.text()).toContain('3 flagged')
+    })
+
+    it('recomputes the flagged count note when filters are active', async () => {
+      const data = {
+        ...MOCK_DATA,
+        issues: [
+          { key: 'PROJ-1', created: daysAgo(1), updated: daysAgo(1), labels: ['jira-autofix', 'jira-triage-stale'], pipelineState: 'autofix-ready', components: [] },
+          { key: 'PROJ-2', created: daysAgo(2), updated: daysAgo(2), labels: ['jira-triage-stale', 'jira-triage-missing-info'], pipelineState: 'triage-missing-info', components: [] },
+          { key: 'PROJ-3', created: daysAgo(2), updated: daysAgo(2), labels: ['jira-triage-stale'], pipelineState: 'triage-stale', components: [] },
+          { key: 'OTHER-1', created: daysAgo(2), updated: daysAgo(2), labels: ['jira-triage-stale'], pipelineState: 'triage-stale', components: [] }
+        ],
+        metrics: {
+          ...MOCK_DATA.metrics,
+          triageVerdicts: { ...MOCK_DATA.metrics.triageVerdicts, stale: 2, missingInfo: 2, ready: 2 },
+          staleReminders: 4
+        }
+      }
+      const wrapper = mount(AutofixContent, { props: { autofixData: data, loading: false, timeWindow: 'month' } })
+      // Activate the project filter → client recomputes metrics (including staleReminders)
+      const projectSelect = wrapper.find('select')
+      await projectSelect.setValue('PROJ')
+      const staleRow = wrapper.findAll('[class*="space-y-2.5"] > div').find(r =>
+        r.findAll('span').some(s => s.text() === 'Stale')
+      )
+      expect(staleRow, 'legend row for "Stale"').toBeTruthy()
+      // Filtered window: PROJ-1..3 are triage-stale-flagged (OTHER-1 is excluded)
+      expect(staleRow.text()).toContain('3 flagged')
+    })
+  })
 })

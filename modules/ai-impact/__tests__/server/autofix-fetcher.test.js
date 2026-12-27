@@ -167,10 +167,29 @@ describe('classifyIssue', () => {
   it('triage labels beat human-assigned for triggered issues', () => {
     expect(classifyIssue(['jira-autofix', 'jira-triage-missing-info'], 'In Progress', 'Jane Doe'))
       .toBe('triage-missing-info')
-    expect(classifyIssue(['jira-autofix-candidate-poc', 'jira-triage-stale'], 'New', 'Jane Doe'))
-      .toBe('triage-stale')
     expect(classifyIssue(['jira-autofix', 'jira-triage-not-fixable'], 'In Progress', 'Jane Doe'))
       .toBe('triage-not-fixable')
+  })
+
+  it('stale never overrides a triage verdict (stale is a reminder, not a verdict)', () => {
+    expect(classifyIssue(['jira-triage-stale', 'jira-triage-missing-info'])).toBe('triage-missing-info')
+    expect(classifyIssue(['jira-triage-stale', 'jira-triage-not-fixable'])).toBe('triage-not-fixable')
+    expect(classifyIssue(['jira-triage-stale', 'jira-triage-security-review'])).toBe('triage-security-review')
+    expect(classifyIssue(['jira-triage-stale', 'jira-triage-pending'])).toBe('triage-pending')
+    expect(classifyIssue(['jira-triage-stale', 'jira-triage-external'])).toBe('triage-external')
+  })
+
+  it('stale never overrides a trigger outcome (stale is a reminder, not a verdict)', () => {
+    expect(classifyIssue(['jira-autofix', 'jira-triage-stale'], 'New')).toBe('autofix-ready')
+    expect(classifyIssue(['jira-autofix-candidate-poc', 'jira-triage-stale'], 'New', 'Jane Doe'))
+      .toBe('autofix-ready')
+    expect(classifyIssue(['jira-autofix', 'jira-triage-stale'], 'In Progress', 'Jane Doe'))
+      .toBe('triage-human-assigned')
+    expect(classifyIssue(['jira-autofix', 'jira-triage-stale'], 'Closed')).toBe('unknown')
+  })
+
+  it('stale only yields triage-stale when no verdict or trigger matched', () => {
+    expect(classifyIssue(['jira-triage-stale'])).toBe('triage-stale')
   })
 
   it('returns unknown for a closed trigger without a human assignee', () => {
@@ -607,6 +626,24 @@ describe('computeAutofixMetrics', () => {
     const m = computeAutofixMetrics(issues, 'week')
     expect(m.triageVerdicts.humanAssigned).toBe(1)
     expect(m.triageTotal).toBe(2)
+  })
+
+  it('returns staleReminders counting every in-window stale-flagged issue regardless of state', () => {
+    const outOfWindow = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString()
+    const issues = [
+      { updated: recent, labels: ['jira-triage-stale'], pipelineState: 'triage-stale' },
+      { updated: recent, labels: ['jira-triage-stale', 'jira-triage-missing-info'], pipelineState: 'triage-missing-info' },
+      { updated: recent, labels: ['jira-triage-stale', 'jira-autofix'], pipelineState: 'autofix-ready' },
+      // Not flagged as stale — not counted
+      { updated: recent, labels: ['jira-autofix'], pipelineState: 'autofix-ready' },
+      { updated: recent, labels: [], pipelineState: 'autofix-pending' },
+      // No labels at all — must not blow up
+      { updated: recent, pipelineState: 'autofix-pending' },
+      // Out of window — not counted
+      { updated: outOfWindow, labels: ['jira-triage-stale'], pipelineState: 'triage-stale' }
+    ]
+    const m = computeAutofixMetrics(issues, 'week')
+    expect(m.staleReminders).toBe(3)
   })
 })
 

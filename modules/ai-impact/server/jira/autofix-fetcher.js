@@ -76,7 +76,7 @@ function isActiveIssue(issue) {
  *   1. Terminal autofix states: merged, rejected, max-retries, researched.
  *   2. Active autofix states: blocked, ci-failing, review, pending,
  *      fork-user-missing.
- *   3. Triage states: security-review, not-fixable, stale, missing-info,
+ *   3. Triage verdicts: security-review, not-fixable, missing-info,
  *      external, pending.
  *
  * If no label group matches, the jira-autofix trigger labels decide:
@@ -88,9 +88,15 @@ function isActiveIssue(issue) {
  * any other (open) status yields 'triage-human-assigned' when a human is
  * assigned and the status is not New, otherwise 'autofix-ready'.
  *
+ * Finally, jira-triage-stale is checked AFTER the trigger block. Stale is a
+ * reminder ("No update for 14+ days"), not a verdict: it never overrides a
+ * triage verdict or a trigger outcome. It yields 'triage-stale' only when no
+ * verdict matched and no trigger label is present. If nothing matched,
+ * 'unknown' is returned.
+ *
  * "Bot" means the assignee or any contributor (customfield_10466) is in
  * BOT_ACCOUNTS. Progress labels always win over the trigger labels, and
- * triage labels beat the human-assigned fallback.
+ * triage verdicts beat the human-assigned fallback.
  *
  * @param {string[]} labels - Jira labels on the issue.
  * @param {string} status - Jira status name.
@@ -121,10 +127,9 @@ function classifyIssue(labels, status, assignee, contributors = []) {
   if (labelSet.has('jira-autofix-review')) return 'autofix-review';
   if (labelSet.has('jira-autofix-pending')) return 'autofix-pending';
   if (labelSet.has('jira-autofix-fork-user-missing')) return 'autofix-fork-user-missing';
-  // Triage states: security review takes precedence — don't hide the reason code
+  // Triage verdicts: security review takes precedence — don't hide the reason code
   if (labelSet.has('jira-triage-security-review')) return 'triage-security-review';
   if (labelSet.has('jira-triage-not-fixable')) return 'triage-not-fixable';
-  if (labelSet.has('jira-triage-stale')) return 'triage-stale';
   if (labelSet.has('jira-triage-missing-info')) return 'triage-missing-info';
   if (labelSet.has('jira-triage-external')) return 'triage-external';
   if (labelSet.has('jira-triage-pending')) return 'triage-pending';
@@ -134,13 +139,18 @@ function classifyIssue(labels, status, assignee, contributors = []) {
   const autofixRequested = labelSet.has('jira-autofix') ||
     labelSet.has('jira-autofix-candidate') ||
     labelSet.has('jira-autofix-candidate-poc');
-  if (!autofixRequested) return 'unknown';
-  if (!normalized || normalized === 'unknown') return 'unknown';
-  if (CLOSED_FOR_TRIGGER.has(normalized)) {
-    return humanAssignee ? 'triage-human-assigned' : 'unknown';
+  if (autofixRequested) {
+    if (!normalized || normalized === 'unknown') return 'unknown';
+    if (CLOSED_FOR_TRIGGER.has(normalized)) {
+      return humanAssignee ? 'triage-human-assigned' : 'unknown';
+    }
+    if (humanAssignee && normalized !== 'new') return 'triage-human-assigned';
+    return 'autofix-ready';
   }
-  if (humanAssignee && normalized !== 'new') return 'triage-human-assigned';
-  return 'autofix-ready';
+  // Stale is a reminder, not a verdict: it is checked only after the trigger
+  // block and only yields a state when nothing else matched.
+  if (labelSet.has('jira-triage-stale')) return 'triage-stale';
+  return 'unknown';
 }
 
 function extractContributors(fields) {
@@ -233,11 +243,15 @@ function computeAutofixMetrics(issues, timeWindow) {
   const counts = {};
   let windowTotal = 0;
   let eligibleCount = 0;
+  let staleReminders = 0;
 
   for (const issue of issues) {
     if (!issueInWindow(issue, windowStart, windowEnd, isLastWeek)) continue;
     windowTotal++;
     counts[issue.pipelineState] = (counts[issue.pipelineState] || 0) + 1;
+    // Stale is a reminder, not a verdict: count every in-window issue the
+    // triage bot flagged as stale, regardless of its classified state.
+    if (Array.isArray(issue.labels) && issue.labels.includes('jira-triage-stale')) staleReminders++;
     if (
       issue.pipelineState?.startsWith('autofix-') ||
       (Array.isArray(issue.labels) && (
@@ -301,7 +315,8 @@ function computeAutofixMetrics(issues, timeWindow) {
     windowTotal,
     totalIssues: issues.length,
     eligibleCount,
-    eligibilityRate
+    eligibilityRate,
+    staleReminders
   };
 }
 
