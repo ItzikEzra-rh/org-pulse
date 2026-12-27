@@ -4,7 +4,7 @@ How the Org Pulse dashboard classifies Jira issues into pipeline states and
 displays them in the UI.
 
 > **Source of truth:**
-> `modules/ai-impact/server/jira/autofix-fetcher.js` — `classifyIssue()` (lines 40–66).
+> `modules/ai-impact/server/jira/autofix-fetcher.js` — `classifyIssue()`.
 > Tests: `modules/ai-impact/__tests__/server/autofix-fetcher.test.js`.
 > UI rendering: `modules/ai-impact/client/components/AutofixContent.vue`.
 > Pipeline guide: `modules/ai-impact/client/views/AIFactoryGuideView.vue`.
@@ -33,7 +33,7 @@ in `modules/ai-impact/server/config.js`).
 
 ```
 project IN ("AIPCC", "RHOAIENG")
-  AND labels IN ("jira-triage-pending", "jira-triage-missing-info", …all 15 labels…)
+  AND labels IN ("jira-triage-pending", "jira-triage-missing-info", …all 18 labels…)
   [AND (component IS EMPTY OR component NOT IN ("Enclave", "agentic-sdlc")) — when autofixExcludedComponents is nonempty]
   [AND created >= "<date>" — when autofixCreatedAfter is set]
 ORDER BY created DESC
@@ -55,19 +55,29 @@ the classifier.
 | `jira-triage-external` |
 | `jira-triage-security-review` |
 
-**Autofix labels** (9):
+**Autofix labels** (12):
 
 | Jira Label |
 |------------|
 | `jira-autofix` |
+| `jira-autofix-candidate` |
+| `jira-autofix-candidate-poc` |
 | `jira-autofix-pending` |
 | `jira-autofix-review` |
 | `jira-autofix-ci-failing` |
 | `jira-autofix-merged` |
 | `jira-autofix-rejected` |
 | `jira-autofix-max-retries` |
+| `jira-autofix-researched` |
 | `jira-autofix-blocked` |
 | `jira-autofix-fork-user-missing` |
+
+After fetching, `fetchAutofixData()` drops issues whose classified
+`pipelineState` is `unknown` and non-terminal issues whose normalized status is
+inactive (`closed`, `resolved`, `done`, `release pending`, `verified`,
+`on_qa`). Terminal-state issues are always kept. Filtering happens before the
+changelog (`terminalAt`) fetch, so closed non-terminal issues cost no extra
+Jira calls.
 
 **Note:** `no-autofix` is a Jira label recognized by the external bot to
 permanently exclude a ticket from triage and autofix. It is **not** in
@@ -76,72 +86,96 @@ by the dashboard.
 
 ---
 
-## 2. Classification Rules — `classifyIssue(labels, status, assignee)`
+## 2. Classification Rules — `classifyIssue(labels, status, assignee, contributors = [])`
 
 The classifier applies a strict **first-match** precedence cascade. The first
-matching rule wins; later rules are never evaluated for that issue.
+matching rule wins; later rules are never evaluated for that issue. Status is
+compared normalized (trimmed, lowercased). A "bot" is an assignee **or any
+contributor** (`customfield_10466` display name or username) present in
+`BOT_ACCOUNTS`.
 
-| Priority | pipelineState | Jira Condition | Status Check | Assignee Check |
+| Priority | pipelineState | Jira Condition | Status Check | Assignee/Contributor Check |
 |----------|---------------|----------------|--------------|----------------|
 | 1 | `autofix-merged` | `jira-autofix-merged` in labels | — | — |
 | 2 | `autofix-rejected` | `jira-autofix-rejected` in labels | — | — |
 | 3 | `autofix-max-retries` | `jira-autofix-max-retries` in labels | — | — |
-| 4 | `autofix-blocked` | `jira-autofix-blocked` in labels | — | — |
-| 5 | `autofix-fork-user-missing` | `jira-autofix-fork-user-missing` in labels | — | — |
+| 4 | `autofix-researched` | `jira-autofix-researched` in labels | — | — |
+| 5 | `autofix-blocked` | `jira-autofix-blocked` in labels | — | — |
 | 6 | `autofix-ci-failing` | `jira-autofix-ci-failing` in labels | — | — |
 | 7 | `autofix-review` | `jira-autofix-review` in labels | — | — |
 | 8 | `autofix-pending` | `jira-autofix-pending` in labels | — | — |
-| 9 | `autofix-ready` | `jira-autofix` in labels | `status === 'New'` | — |
+| 9 | `autofix-fork-user-missing` | `jira-autofix-fork-user-missing` in labels | — | — |
 | 10 | `triage-security-review` | `jira-triage-security-review` in labels | — | — |
-| 11 | `triage-human-assigned` | `jira-autofix` in labels | — | assignee present AND not a bot |
-| 12 | `triage-external` | `jira-triage-external` in labels | — | — |
-| 13 | `triage-not-fixable` | `jira-triage-not-fixable` in labels | — | — |
-| 14 | `triage-stale` | `jira-triage-stale` in labels | — | — |
-| 15 | `triage-missing-info` | `jira-triage-missing-info` in labels | — | — |
-| 16 | `triage-pending` | `jira-triage-pending` in labels | — | — |
-| — | `unknown` | No rule matched | — | — |
+| 11 | `triage-not-fixable` | `jira-triage-not-fixable` in labels | — | — |
+| 12 | `triage-stale` | `jira-triage-stale` in labels | — | — |
+| 13 | `triage-missing-info` | `jira-triage-missing-info` in labels | — | — |
+| 14 | `triage-external` | `jira-triage-external` in labels | — | — |
+| 15 | `triage-pending` | `jira-triage-pending` in labels | — | — |
+| 16 | *(trigger logic)* | `jira-autofix` \|\| `jira-autofix-candidate` \|\| `jira-autofix-candidate-poc` in labels | see below | see below |
+| — | `unknown` | No rule matched, or trigger with empty/unknown status | — | — |
+
+Trigger-label outcomes (priority 16), evaluated only when no label above
+matched:
+
+| Condition | Result |
+|-----------|--------|
+| status empty or `unknown` | `unknown` |
+| status in {`closed`, `resolved`, `done`, `release pending`} and a human (non-bot) assignee | `triage-human-assigned` |
+| status in {`closed`, `resolved`, `done`, `release pending`} otherwise | `unknown` |
+| any other (open) status, human assignee, status not `new` | `triage-human-assigned` |
+| otherwise (any open status) | `autofix-ready` |
 
 ### Design Properties
 
 - **Earlier rules shadow later ones.** An issue with both
   `jira-autofix-blocked` and `jira-triage-stale` classifies as
-  `autofix-blocked` (priority 4), never `triage-stale` (priority 14).
+  `autofix-blocked` (priority 5), never `triage-stale` (priority 12).
 
-- **Terminal states first.** Rules 1–3 are terminal autofix outcomes checked
+- **Terminal states first.** Rules 1–4 are terminal autofix outcomes checked
   before any active or triage state, ensuring finality.
 
-- **Blocked before pending.** Rule 4 (`autofix-blocked`) is checked before
+- **Blocked before pending.** Rule 5 (`autofix-blocked`) is checked before
   rule 8 (`autofix-pending`). The bot may add `jira-autofix-blocked` after
   starting work without removing `jira-autofix-pending`.
 
-- **`autofix-ready` is conditional.** Rule 9 requires both the `jira-autofix`
-  label AND Jira status `"New"`. An issue with `jira-autofix` but status
-  `"In Progress"` falls through to later rules (potentially
-  `triage-human-assigned` or `unknown`).
+- **`autofix-ready` is not status-New-specific.** A trigger with any open
+  status and no human assignee classifies as `autofix-ready` — not only
+  status `New`. A `New` status with a human assignee also yields
+  `autofix-ready`.
 
-- **`triage-security-review` beats `triage-human-assigned`.** Rule 10 is
-  evaluated before rule 11, so a security-flagged issue with a human assignee
-  shows as security review, not deferred to human.
+- **Closed-ish statuses yield `triage-human-assigned` or `unknown`.**
+  Trigger with `closed`/`resolved`/`done`/`release pending` and a human
+  assignee shows as deferred to human; otherwise `unknown`. (`verified` and
+  `on_qa` count as inactive for filtering but are treated as open by the
+  trigger logic.)
+
+- **`triage-security-review` beats the trigger and human-assigned.** Rule 10
+  is evaluated before the trigger logic, so a security-flagged issue shows as
+  security review, not deferred to human.
+
+- **Triage labels beat human-assigned.** All triage-state rules (10–15) run
+  before the trigger logic, so e.g. missing-info wins over a human assignee.
 
 - **`triage-human-assigned` is synthetic.** No Jira label maps to it directly.
-  It is derived from: `jira-autofix` label present + non-empty assignee + the
-  assignee is not in the bot accounts list. This only triggers if no
-  higher-priority autofix sub-state label is present and status is not `"New"`.
+  It is derived from a trigger label + non-empty assignee + not a bot (assignee
+  and every contributor checked against `BOT_ACCOUNTS`).
 
 ---
 
 ## 3. Bot Account Exclusion
 
-The `BOT_ACCOUNTS` set controls which assignees are treated as bot-assigned
-(and therefore do not trigger `triage-human-assigned`):
+The `BOT_ACCOUNTS` set controls which assignees and contributors are treated
+as bot-assigned:
 
 ```js
 const BOT_ACCOUNTS = new Set(['osac-dev-bot']);
 ```
 
-The check uses `displayName`, not Jira `accountId`. If an issue has
-`jira-autofix`, is assigned to `osac-dev-bot`, and its status is not `New`,
-it falls through to `unknown` — not `triage-human-assigned`.
+The check uses `displayName` (or `name` for contributors from
+`customfield_10466`), not Jira `accountId`. If any contributor is a bot, the
+issue counts as bot-worked regardless of assignee. An issue with `jira-autofix`,
+is assigned to `osac-dev-bot`, and an open non-`New` status classifies as
+`autofix-ready`; with a closed status it classifies as `unknown`.
 
 ---
 
@@ -167,24 +201,27 @@ color class used for badges.
 | `autofix-merged` | AI Fix Merged | green |
 | `autofix-rejected` | AI Fix Rejected | red |
 | `autofix-max-retries` | AI Max Retries | orange |
+| `autofix-researched` | AI Researched | teal |
 | `autofix-blocked` | AI Blocked | yellow |
 | `autofix-fork-user-missing` | Fork Not Installed | amber |
 | `unknown` | *(raw state string)* | gray |
 
 ---
 
-## 5. "Ready for AI" Aggregate
+## 5. "Entered Autofix" Aggregate
 
-The "Triage Outcomes" panel in the UI shows a **Ready for AI** segment. This
-is the count of all issues whose `pipelineState` starts with `autofix-`
-(all 9 autofix states combined). It equals `triageVerdicts.ready` in the
+The "Triage Outcomes" panel in the UI shows an **Entered Autofix** segment.
+This is the count of all issues whose `pipelineState` starts with `autofix-`
+(all 10 autofix states combined) — every issue that reached any autofix state
+in the window, not the current queue. It equals `triageVerdicts.ready` in the
 metrics object, which is set to `autofixTotal` — the sum of all
 `autofixStates.*` counts:
 
 ```
-Ready for AI = autofix-ready + autofix-pending + autofix-review
-             + autofix-ci-failing + autofix-merged + autofix-rejected
-             + autofix-max-retries + autofix-blocked + autofix-fork-user-missing
+Entered Autofix = autofix-ready + autofix-pending + autofix-review
+                + autofix-ci-failing + autofix-merged + autofix-rejected
+                + autofix-max-retries + autofix-researched + autofix-blocked
+                + autofix-fork-user-missing
 ```
 
 This aggregate tells you how many triaged issues were deemed suitable for the
@@ -200,7 +237,8 @@ definition:
 
 ```
 eligible = issues with autofix-* pipelineState
-         OR issues carrying the jira-autofix label (regardless of state)
+         OR issues carrying jira-autofix, jira-autofix-candidate or
+            jira-autofix-candidate-poc (regardless of state)
 eligibilityRate = round(eligible / windowTotal * 100)
 ```
 
@@ -218,54 +256,64 @@ These examples are validated by the test suite:
 | Labels on Issue | Status | Assignee | Classified As | Why |
 |-----------------|--------|----------|---------------|-----|
 | `jira-autofix-merged`, `jira-autofix-review`, `jira-autofix` | any | any | `autofix-merged` | Rule 1 fires first |
-| `jira-autofix-pending`, `jira-autofix-blocked` | any | any | `autofix-blocked` | Rule 4 beats rule 8 |
-| `jira-triage-not-fixable`, `jira-triage-security-review` | any | any | `triage-security-review` | Rule 10 beats rule 13 |
-| `jira-autofix`, `jira-triage-security-review` | Open | Jane Doe | `triage-security-review` | Rule 10 beats rule 11 |
-| `jira-autofix-review` | In Progress | Jane Doe | `autofix-review` | Autofix sub-state labels (rule 7) beat human-assigned (rule 11) |
-| `jira-autofix` | New | any | `autofix-ready` | Rule 9: label + status match |
-| `jira-autofix` | In Progress | Jane Doe | `triage-human-assigned` | Rule 11: not New, has human assignee |
-| `jira-autofix` | In Progress | osac-dev-bot | `unknown` | Bot assignee excluded from rule 11, no other rule matches |
-| `jira-autofix` | In Progress | *(none)* | `unknown` | No assignee, status not New — falls through all rules |
-| `jira-triage-stale` | Open | Jane Doe | `triage-stale` | Rule 14: assignee is irrelevant for triage-stale (no `jira-autofix` label) |
+| `jira-autofix-pending`, `jira-autofix-blocked` | any | any | `autofix-blocked` | Rule 5 beats rule 8 |
+| `jira-triage-not-fixable`, `jira-triage-security-review` | any | any | `triage-security-review` | Rule 10 beats rule 11 |
+| `jira-autofix`, `jira-triage-security-review` | Open | Jane Doe | `triage-security-review` | Rule 10 beats the trigger logic |
+| `jira-autofix`, `jira-triage-missing-info` | In Progress | Jane Doe | `triage-missing-info` | Triage labels (rule 13) beat human-assigned |
+| `jira-autofix-review` | In Progress | Jane Doe | `autofix-review` | Autofix sub-state labels (rule 7) beat human-assigned |
+| `jira-autofix` | New | any | `autofix-ready` | Trigger + open status, no human assignee |
+| `jira-autofix` | In Progress | Jane Doe | `triage-human-assigned` | Open status, human assignee, not New |
+| `jira-autofix` | In Progress | osac-dev-bot | `autofix-ready` | Bot assignee, trigger with open status |
+| `jira-autofix` | In Progress | *(none)* | `autofix-ready` | Trigger with open status, no human assignee |
+| `jira-autofix` | Closed | *(none)* | `unknown` | Closed status, no human assignee |
+| `jira-autofix` | Closed | Jane Doe | `triage-human-assigned` | Closed status with human assignee |
+| `jira-autofix-candidate-poc` | New | *(none)* | `autofix-ready` | candidate-poc is a trigger like jira-autofix |
+| `jira-triage-stale` | Open | Jane Doe | `triage-stale` | Rule 12: assignee is irrelevant for triage-stale (no trigger label) |
 
 ---
 
 ## 8. Time-Window Filtering and `terminalAt`
 
-### Standard Windows (week, month, 3months)
+### All Windows (week, month, 3months, lastWeek)
 
-Issues are bucketed by their Jira `updated` timestamp and counted under their
-current pipeline state. A later Jira edit can move an issue into a more recent
-bucket. Each bucket includes its start and excludes its end.
-
-### Last Week Window
-
-The `lastWeek` time window uses Monday-to-Monday UTC boundaries
-(`getLastWeekBounds()`). For **terminal states** (`autofix-merged`,
-`autofix-rejected`, `autofix-max-retries`), it uses the `terminalAt`
-timestamp when present:
+Issues are bucketed by timestamp and counted under their current pipeline
+state. For **terminal states** (`autofix-merged`, `autofix-rejected`,
+`autofix-max-retries`, `autofix-researched`), the `terminalAt` timestamp is
+used when present, in every window — not only Last Week:
 
 ```
-if (isLastWeek && TERMINAL_STATES.has(pipelineState) && terminalAt) {
+if (TERMINAL_STATES.has(pipelineState) && terminalAt) {
   // bucket by terminalAt
 } else {
   // bucket by updated
 }
 ```
 
+Non-terminal issues always bucket by Jira `updated`. A later Jira edit can
+move an issue into a more recent bucket. Each bucket includes its start and
+excludes its end.
+
+### Last Week Window
+
+The `lastWeek` time window uses Monday-to-Monday UTC boundaries
+(`getLastWeekBounds()`); everything else behaves like the other windows.
+
 `terminalAt` is extracted from the Jira changelog by `extractTerminalAt()`.
 It finds the latest `labels` field change event where the terminal label
 (e.g., `jira-autofix-merged`) appears in the `toString` value. This allows
-the Last Week view to show issues that were *resolved* last week, even if
+the view to show issues that were *resolved* last week, even if
 they were *created* months earlier.
 
-For non-terminal issues in the `lastWeek` window, `updated` is used.
+For non-terminal issues, `updated` is used.
 
 ### Changelog Fetching
 
-Terminal-state issues have their changelogs fetched in batches of 10
-(`Promise.allSettled`). A failed changelog fetch logs a warning and leaves
-`terminalAt: null`, so the issue is bucketed by `updated`.
+Issues are filtered first: `unknown` pipeline states and non-terminal issues
+with inactive statuses (`closed`, `resolved`, `done`, `release pending`,
+`verified`, `on_qa`) are dropped. Terminal-state issues have their changelogs
+fetched in batches of 10 (`Promise.allSettled`). A failed changelog fetch
+logs a warning and leaves `terminalAt: null`, so the issue is bucketed by
+`updated`.
 
 ---
 
@@ -304,7 +352,7 @@ issues the dashboard counted.
 
 ## 10. Dynamic JQL Feasibility
 
-A feasibility analysis determined that **all 16 pipelineState values are
+A feasibility analysis determined that **all 17 pipelineState values are
 logically expressible** as precedence-aware JQL using standard Jira Cloud
 operators. Each state's JQL would include a base label condition plus
 `labels NOT IN (...)` clauses to exclude all higher-priority labels. The
@@ -328,10 +376,10 @@ all supported.
 
 ### Known Exception
 
-The `lastWeek` time window's `terminalAt`-based bucketing for terminal states
-cannot be expressed in JQL. Jira has no operator for "the date a specific
-label was added." For this time window, key-based JQL remains the only
-correct approach for terminal-state segments.
+The `terminalAt`-based bucketing for terminal states cannot be expressed in
+JQL. Jira has no operator for "the date a specific label was added." For all
+time windows, key-based JQL remains the only correct approach for
+terminal-state segments.
 
 ### Bot Account Identifier
 
@@ -374,10 +422,11 @@ consumed by the UI:
 | `autofixStates.merged` | Issues with `autofix-merged` |
 | `autofixStates.rejected` | Issues with `autofix-rejected` |
 | `autofixStates.maxRetries` | Issues with `autofix-max-retries` |
+| `autofixStates.researched` | Issues with `autofix-researched` |
 | `autofixStates.blocked` | Issues with `autofix-blocked` |
 | `autofixStates.forkUserMissing` | Issues with `autofix-fork-user-missing` |
 | `successRate` | `round(merged / (merged + rejected + maxRetries) * 100)` |
-| `eligibleCount` | Union: `autofix-*` state OR `jira-autofix` label |
+| `eligibleCount` | Union: `autofix-*` state OR `jira-autofix`/`jira-autofix-candidate`/`jira-autofix-candidate-poc` label |
 | `eligibilityRate` | `round(eligibleCount / windowTotal * 100)` |
 
 ---
