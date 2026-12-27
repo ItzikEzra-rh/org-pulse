@@ -757,7 +757,7 @@ test.describe('AI Impact Views @ai-impact', () => {
 
   test('autofix bar Jira links use classified issue keys', async ({ page }) => {
     // Demo fixtures are dated April 2026 and fall outside every Autofix time
-    // window, so Entered Autofix never renders from live API data. Seed a
+    // window, so Ready for AI never renders from live API data. Seed a
     // current-window payload so this test always checks the JQL contract.
     const created = new Date().toISOString();
     await page.route('**/api/modules/ai-impact/autofix-data**', async route => {
@@ -768,9 +768,9 @@ test.describe('AI Impact Views @ai-impact', () => {
           fetchedAt: created,
           jiraHost: 'https://redhat.atlassian.net',
           metrics: {
-            triageTotal: 3,
+            triageTotal: 2,
             triageVerdicts: {
-              ready: 1, missingInfo: 1, notFixable: 0, stale: 1, pending: 0,
+              ready: 1, missingInfo: 0, notFixable: 0, stale: 1, pending: 0,
               external: 0, securityReview: 0, humanAssigned: 0
             },
             autofixStates: {
@@ -779,11 +779,10 @@ test.describe('AI Impact Views @ai-impact', () => {
             },
             autofixTotal: 1,
             successRate: 0,
-            windowTotal: 3,
-            totalIssues: 3,
+            windowTotal: 2,
+            totalIssues: 2,
             eligibleCount: 1,
-            eligibilityRate: 33,
-            staleReminders: 2
+            eligibilityRate: 50
           },
           trendData: [],
           issues: [
@@ -797,13 +796,6 @@ test.describe('AI Impact Views @ai-impact', () => {
               issueType: 'Bug', priority: 'Normal', created, updated: created,
               components: [], assignee: null, labels: ['jira-triage-stale'],
               pipelineState: 'triage-stale'
-            },
-            {
-              key: 'OSAC-STALE-MISSING', summary: 'stale-flagged ticket awaiting reporter', status: 'New',
-              issueType: 'Bug', priority: 'Normal', created, updated: created,
-              components: [], assignee: null,
-              labels: ['jira-triage-stale', 'jira-triage-missing-info'],
-              pipelineState: 'triage-missing-info'
             }
           ]
         })
@@ -815,7 +807,7 @@ test.describe('AI Impact Views @ai-impact', () => {
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
     const readyRow = page.locator('div.flex.items-center.justify-between').filter({
-      has: page.locator('span.text-sm', { hasText: /^Entered Autofix$/ })
+      has: page.locator('span.text-sm', { hasText: /^Ready for AI$/ })
     });
     await expect(readyRow).toHaveCount(1);
     const href = await readyRow.locator('a[href*="jql"]').first().getAttribute('href');
@@ -825,20 +817,6 @@ test.describe('AI Impact Views @ai-impact', () => {
     expect(jql).toContain('OSAC-READY');
     expect(jql).not.toContain('OSAC-STALE');
     expect(jql).not.toContain('assignee is EMPTY');
-
-    // Stale-flagged ticket whose missing-info verdict won: reminder badge visible.
-    const missingRow = page.locator('tbody tr').filter({
-      has: page.getByRole('link', { name: 'OSAC-STALE-MISSING', exact: true })
-    });
-    await expect(missingRow).toHaveCount(1);
-    await expect(missingRow.locator('span[title="No update for 14+ days"]')).toBeVisible();
-
-    // Stale-only ticket: no reminder badge (state badge already reads Stale).
-    const staleRow = page.locator('tbody tr').filter({
-      has: page.getByRole('link', { name: 'OSAC-STALE', exact: true })
-    });
-    await expect(staleRow).toHaveCount(1);
-    await expect(staleRow.locator('span[title="No update for 14+ days"]')).toHaveCount(0);
 
     expect(page.errors).toHaveLength(0);
   });

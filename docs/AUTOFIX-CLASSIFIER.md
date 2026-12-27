@@ -165,9 +165,7 @@ including `unknown`; `jira-triage-stale` is not consulted in that case:
   `New` → `autofix-ready`; stale + trigger with open status and a human
   assignee → `triage-human-assigned`; stale + trigger with closed status and
   no human → `unknown`. It yields `triage-stale` only when no verdict matched
-  and no trigger label is present. In the UI it additionally appears as a
-  small `stale` reminder badge next to the pipeline-state badge for issues
-  carrying `jira-triage-stale` whose `pipelineState` is not `triage-stale`.
+  and no trigger label is present.
 
 - **`triage-human-assigned` is synthetic.** No Jira label maps to it directly.
   It is derived from a trigger label + non-empty assignee + no bot contributor.
@@ -220,33 +218,21 @@ color class used for badges.
 | `autofix-fork-user-missing` | Fork Not Installed | amber |
 | `unknown` | *(raw state string)* | gray |
 
-**Stale reminder badge.** Independent of the pipeline-state badge, the issue
-table renders a small amber `stale` badge next to the state badge whenever an
-issue's labels include `jira-triage-stale` and its `pipelineState` is not
-`triage-stale`. Tooltip: `No update for 14+ days`. It is not shown for
-stale-only issues — their state badge already reads **Stale**. The Triage
-Outcomes panel additionally shows an `N flagged` note next to the Stale legend
-entry, where `N` is `staleReminders` (see §11) — the number of in-window
-issues carrying the stale label, including those in other states. The note is
-visible on the Stale legend row, which itself only renders when the stale
-verdict count is greater than zero.
-
 ---
 
-## 5. "Entered Autofix" Aggregate
+## 5. "Ready for AI" Aggregate
 
-The "Triage Outcomes" panel in the UI shows an **Entered Autofix** segment.
-This is the count of all issues whose `pipelineState` starts with `autofix-`
-(all 10 autofix states combined) — every issue that reached any autofix state
-in the window, not the current queue. It equals `triageVerdicts.ready` in the
+The "Triage Outcomes" panel in the UI shows a **Ready for AI** segment. This
+is the count of all issues whose `pipelineState` starts with `autofix-`
+(all 10 autofix states combined). It equals `triageVerdicts.ready` in the
 metrics object, which is set to `autofixTotal` — the sum of all
 `autofixStates.*` counts:
 
 ```
-Entered Autofix = autofix-ready + autofix-pending + autofix-review
-                + autofix-ci-failing + autofix-merged + autofix-rejected
-                + autofix-max-retries + autofix-researched + autofix-blocked
-                + autofix-fork-user-missing
+Ready for AI = autofix-ready + autofix-pending + autofix-review
+             + autofix-ci-failing + autofix-merged + autofix-rejected
+             + autofix-max-retries + autofix-researched + autofix-blocked
+             + autofix-fork-user-missing
 ```
 
 This aggregate tells you how many triaged issues were deemed suitable for the
@@ -462,15 +448,6 @@ consumed by the UI:
 | `successRate` | `round(merged / (merged + rejected + maxRetries) * 100)` |
 | `eligibleCount` | Union: `autofix-*` state OR `jira-autofix`/`jira-autofix-candidate`/`jira-autofix-candidate-poc` label |
 | `eligibilityRate` | `round(eligibleCount / windowTotal * 100)` |
-| `staleReminders` | In-window issues whose labels include `jira-triage-stale`, regardless of pipelineState. Backs the `N flagged` note on the Stale legend row. |
-
-`staleReminders` deliberately differs from `triageVerdicts.stale`: the
-verdict count is the number of issues whose first-match state is
-`triage-stale` (rule 16, stale-only issues), while `staleReminders` counts
-the stale label on *every* in-window issue, including those decided by a
-verdict or the trigger block (e.g. stale + missing-info → `triage-missing-info`).
-When filters are active the client recomputes both from the filtered issue
-set; without filters the server-provided values are served as-is.
 
 ---
 

@@ -263,11 +263,6 @@ const metrics = computed(() => {
       i.labels.includes('jira-autofix-candidate-poc')
     ))
   ).length
-  // Stale reminder aggregate: every in-window issue flagged jira-triage-stale,
-  // regardless of its classified pipelineState.
-  const staleReminders = windowIssues.filter(i =>
-    Array.isArray(i.labels) && i.labels.includes('jira-triage-stale')
-  ).length
   const eligibilityRate = windowIssues.length > 0
     ? Math.round((eligibleCount / windowIssues.length) * 100)
     : 0
@@ -281,8 +276,7 @@ const metrics = computed(() => {
     windowTotal: windowIssues.length,
     totalIssues: issues.length,
     eligibleCount,
-    eligibilityRate,
-    staleReminders
+    eligibilityRate
   }
 })
 
@@ -492,16 +486,6 @@ function stateLabel(state) {
   return opt ? opt.label : state
 }
 
-// Stale reminder: shown next to the pipeline-state badge when the triage
-// bot flagged the issue as stale (no update for 14+ days) but the issue
-// resolved to a different state. Stale-only issues already show the Stale
-// state badge, so the reminder is suppressed there.
-function showStaleReminder(issue) {
-  return Array.isArray(issue.labels) &&
-    issue.labels.includes('jira-triage-stale') &&
-    issue.pipelineState !== 'triage-stale'
-}
-
 function stateColorClass(state) {
   if (state === 'autofix-merged') return 'bg-green-100 dark:bg-green-500/20 text-green-700 dark:text-green-400'
   if (state === 'autofix-review') return 'bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400'
@@ -529,12 +513,12 @@ const triageSegments = computed(() => {
   if (!metrics.value) return []
   const v = metrics.value.triageVerdicts
   return [
-    { label: 'Entered Autofix', count: v.ready || 0, color: 'bg-green-500', textClass: 'text-green-600 dark:text-green-400', jqlOverride: buildKeysJql(i => (i.pipelineState || '').startsWith('autofix-')) },
+    { label: 'Ready for AI', count: v.ready || 0, color: 'bg-green-500', textClass: 'text-green-600 dark:text-green-400', jqlOverride: buildKeysJql(i => (i.pipelineState || '').startsWith('autofix-')) },
     { label: 'Missing Info', count: v.missingInfo || 0, color: 'bg-yellow-500', textClass: 'text-yellow-600 dark:text-yellow-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-missing-info') },
     { label: 'Not AI-Fixable', count: v.notFixable || 0, color: 'bg-red-500', textClass: 'text-red-600 dark:text-red-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-not-fixable') },
     { label: 'External Reporter', count: v.external || 0, color: 'bg-purple-500', textClass: 'text-purple-600 dark:text-purple-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-external') },
     { label: 'Security Review', count: v.securityReview || 0, color: 'bg-rose-500', textClass: 'text-rose-600 dark:text-rose-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-security-review') },
-    { label: 'Stale', count: v.stale || 0, color: 'bg-gray-400', textClass: 'text-gray-500 dark:text-gray-400', note: `${metrics.value.staleReminders || 0} flagged`, jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-stale') },
+    { label: 'Stale', count: v.stale || 0, color: 'bg-gray-400', textClass: 'text-gray-500 dark:text-gray-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-stale') },
     { label: 'Deferred to Human', count: v.humanAssigned || 0, color: 'bg-cyan-500', textClass: 'text-cyan-600 dark:text-cyan-400', jqlOverride: buildHumanAssignedJql() },
     { label: 'AI Assessing', count: v.pending || 0, color: 'bg-gray-300 dark:bg-gray-600', textClass: 'text-gray-500 dark:text-gray-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-pending') }
   ].filter(s => s.count > 0)
@@ -826,7 +810,7 @@ function buildHumanAssignedJql() {
                   </svg>
                   <div class="absolute left-0 top-6 z-20 hidden group-hover:block w-64 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg dark:shadow-gray-900/50 p-3 text-xs text-gray-700 dark:text-gray-300">
                     <div class="space-y-1">
-                      <div class="flex justify-between"><span class="font-medium">Entered Autofix</span><span class="text-gray-400">Reached any autofix state, not the current queue</span></div>
+                      <div class="flex justify-between"><span class="font-medium">Ready for AI</span><span class="text-gray-400">Qualified for autofix</span></div>
                       <div class="flex justify-between"><span class="font-medium">Missing Info</span><span class="text-gray-400">Waiting on reporter</span></div>
                       <div class="flex justify-between"><span class="font-medium">Not AI-Fixable</span><span class="text-gray-400">Not suitable for AI</span></div>
                       <div class="flex justify-between"><span class="font-medium">External Reporter</span><span class="text-gray-400">Needs RH approval</span></div>
@@ -835,7 +819,6 @@ function buildHumanAssignedJql() {
                       <div class="flex justify-between"><span class="font-medium">Deferred to Human</span><span class="text-gray-400">Human is working on it</span></div>
                       <div class="flex justify-between"><span class="font-medium">AI Assessing</span><span class="text-gray-400">Bot is evaluating</span></div>
                     </div>
-                    <p class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 text-[10px] text-gray-400 dark:text-gray-500" title="Entered Autofix counts all issues that reached any autofix state in the selected window — it is not the current queue.">Entered Autofix = every issue that reached any autofix state in the window, not the current queue.</p>
                   </div>
                 </div>
               </h3>
@@ -860,7 +843,6 @@ function buildHumanAssignedJql() {
                 <div class="flex items-center gap-2">
                   <span class="w-2.5 h-2.5 rounded-sm shrink-0" :class="seg.color" />
                   <span class="text-sm text-gray-600 dark:text-gray-300">{{ seg.label }}</span>
-                  <span v-if="seg.note" class="text-[10px] text-gray-400 dark:text-gray-500">{{ seg.note }}</span>
                 </div>
                 <div class="flex items-center gap-2">
                   <a
@@ -1120,11 +1102,7 @@ function buildHumanAssignedJql() {
                       <span
                         class="inline-block px-2 py-0.5 rounded-full text-[10px] font-semibold"
                         :class="stateColorClass(issue.pipelineState)"
-                      >{{ stateLabel(issue.pipelineState) }}</span><span
-                        v-if="showStaleReminder(issue)"
-                        class="ml-1 inline-block px-1.5 py-0.5 rounded-full text-[10px] font-medium border bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-500 border-amber-200 dark:border-amber-500/30"
-                        title="No update for 14+ days"
-                      >stale</span>
+                      >{{ stateLabel(issue.pipelineState) }}</span>
                     </td>
                     <td class="px-5 py-2 text-gray-600 dark:text-gray-400 text-xs">
                       {{ issue.components.join(', ') || '—' }}

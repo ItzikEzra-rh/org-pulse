@@ -243,15 +243,11 @@ function computeAutofixMetrics(issues, timeWindow) {
   const counts = {};
   let windowTotal = 0;
   let eligibleCount = 0;
-  let staleReminders = 0;
 
   for (const issue of issues) {
     if (!issueInWindow(issue, windowStart, windowEnd, isLastWeek)) continue;
     windowTotal++;
     counts[issue.pipelineState] = (counts[issue.pipelineState] || 0) + 1;
-    // Stale is a reminder, not a verdict: count every in-window issue the
-    // triage bot flagged as stale, regardless of its classified state.
-    if (Array.isArray(issue.labels) && issue.labels.includes('jira-triage-stale')) staleReminders++;
     if (
       issue.pipelineState?.startsWith('autofix-') ||
       (Array.isArray(issue.labels) && (
@@ -315,8 +311,7 @@ function computeAutofixMetrics(issues, timeWindow) {
     windowTotal,
     totalIssues: issues.length,
     eligibleCount,
-    eligibilityRate,
-    staleReminders
+    eligibilityRate
   };
 }
 

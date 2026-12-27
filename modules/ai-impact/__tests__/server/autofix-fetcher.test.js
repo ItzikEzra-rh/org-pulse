@@ -627,24 +627,6 @@ describe('computeAutofixMetrics', () => {
     expect(m.triageVerdicts.humanAssigned).toBe(1)
     expect(m.triageTotal).toBe(2)
   })
-
-  it('returns staleReminders counting every in-window stale-flagged issue regardless of state', () => {
-    const outOfWindow = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString()
-    const issues = [
-      { updated: recent, labels: ['jira-triage-stale'], pipelineState: 'triage-stale' },
-      { updated: recent, labels: ['jira-triage-stale', 'jira-triage-missing-info'], pipelineState: 'triage-missing-info' },
-      { updated: recent, labels: ['jira-triage-stale', 'jira-autofix'], pipelineState: 'autofix-ready' },
-      // Not flagged as stale — not counted
-      { updated: recent, labels: ['jira-autofix'], pipelineState: 'autofix-ready' },
-      { updated: recent, labels: [], pipelineState: 'autofix-pending' },
-      // No labels at all — must not blow up
-      { updated: recent, pipelineState: 'autofix-pending' },
-      // Out of window — not counted
-      { updated: outOfWindow, labels: ['jira-triage-stale'], pipelineState: 'triage-stale' }
-    ]
-    const m = computeAutofixMetrics(issues, 'week')
-    expect(m.staleReminders).toBe(3)
-  })
 })
 
 describe('buildTrendData', () => {
