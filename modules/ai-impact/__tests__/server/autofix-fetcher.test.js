@@ -22,6 +22,7 @@ describe('fetchAutofixData', () => {
       const params = new URL(path, 'https://jira.example.test').searchParams
       const jql = params.get('jql')
       expect(params.get('fields').split(',')).toContain('updated')
+      expect(params.get('fields').split(',')).toContain('customfield_10466')
       expect(jql).toContain(`AND created >= "${dateFloor}"`)
       expect(jql).not.toContain('AND updated >=')
       expect(jql).toMatch(/ORDER BY created DESC$/)
@@ -31,6 +32,33 @@ describe('fetchAutofixData', () => {
     expect(await fetchAutofixData(jiraRequest, {
       autofixProjects: ['TEST'], autofixCreatedAfter: dateFloor
     })).toMatchObject([{ key: 'TEST-1', created: dateFloor, updated: '2026-06-01' }])
+  })
+
+  it('filters out unknown and inactive issues but keeps terminal states regardless of status', async () => {
+    const issues = [
+      // Unknown state (trigger with closed status, no human assignee) — dropped
+      { key: 'TEST-1', fields: { created: '2026-06-01', updated: '2026-06-02', labels: ['jira-autofix'], status: { name: 'Closed' } } },
+      // Inactive status, non-terminal — dropped
+      { key: 'TEST-2', fields: { created: '2026-06-01', updated: '2026-06-02', labels: ['jira-autofix-review'], status: { name: 'Done' } } },
+      { key: 'TEST-3', fields: { created: '2026-06-01', updated: '2026-06-02', labels: ['jira-triage-missing-info'], status: { name: 'Release Pending' } } },
+      // Terminal state with inactive status — kept (terminal is always active)
+      { key: 'TEST-4', fields: { created: '2026-06-01', updated: '2026-06-02', labels: ['jira-autofix-merged'], status: { name: 'Closed' } } },
+      // Active state with open status — kept
+      { key: 'TEST-5', fields: { created: '2026-06-01', updated: '2026-06-02', labels: ['jira-autofix-review'], status: { name: 'In Progress' } } }
+    ]
+    const jiraRequest = vi.fn(async path => {
+      if (path.includes('expand=changelog')) {
+        return { changelog: { histories: [] } }
+      }
+      return { issues, isLast: true }
+    })
+
+    const result = await fetchAutofixData(jiraRequest, { autofixProjects: ['TEST'] })
+    expect(result.map(i => i.key)).toEqual(['TEST-4', 'TEST-5'])
+    // Changelog fetch happens after filtering — only for the kept terminal issue
+    const changelogCalls = jiraRequest.mock.calls.filter(([p]) => p.includes('expand=changelog'))
+    expect(changelogCalls).toHaveLength(1)
+    expect(changelogCalls[0][0]).toContain('TEST-4')
   })
 })
 
@@ -104,7 +132,7 @@ describe('classifyIssue', () => {
 
   it('does not return human-assigned for a candidate assigned to the bot', () => {
     expect(classifyIssue(['jira-autofix-candidate'], 'In Progress', 'osac-dev-bot'))
-      .toBe('unknown')
+      .toBe('autofix-ready')
   })
 
   it('lets progress labels win over jira-autofix-candidate', () => {
@@ -112,9 +140,70 @@ describe('classifyIssue', () => {
       .toBe('autofix-review')
   })
 
-  it('returns unknown when jira-autofix is present but status is not New', () => {
-    expect(classifyIssue(['jira-autofix'], 'In Progress')).toBe('unknown')
+  it('returns autofix-ready for jira-autofix with an open non-New status and no human assignee', () => {
+    expect(classifyIssue(['jira-autofix'], 'In Progress')).toBe('autofix-ready')
     expect(classifyIssue(['jira-autofix'])).toBe('unknown')
+  })
+
+  it('returns autofix-researched for jira-autofix-researched', () => {
+    expect(classifyIssue(['jira-autofix-researched'], 'New')).toBe('autofix-researched')
+    expect(classifyIssue(['jira-autofix-researched', 'jira-autofix'], 'Closed')).toBe('autofix-researched')
+  })
+
+  it('treats jira-autofix-candidate-poc as a trigger like jira-autofix', () => {
+    expect(classifyIssue(['jira-autofix-candidate-poc'], 'New')).toBe('autofix-ready')
+    expect(classifyIssue(['jira-autofix-candidate-poc'], 'In Progress', 'Jane Doe'))
+      .toBe('triage-human-assigned')
+    expect(classifyIssue(['jira-autofix-candidate-poc'], 'In Progress')).toBe('autofix-ready')
+  })
+
+  it('security review beats the autofix trigger', () => {
+    expect(classifyIssue(['jira-autofix-candidate-poc', 'jira-triage-security-review'], 'New'))
+      .toBe('triage-security-review')
+    expect(classifyIssue(['jira-autofix', 'jira-triage-security-review'], 'In Progress', 'Jane Doe'))
+      .toBe('triage-security-review')
+  })
+
+  it('triage labels beat human-assigned for triggered issues', () => {
+    expect(classifyIssue(['jira-autofix', 'jira-triage-missing-info'], 'In Progress', 'Jane Doe'))
+      .toBe('triage-missing-info')
+    expect(classifyIssue(['jira-autofix-candidate-poc', 'jira-triage-stale'], 'New', 'Jane Doe'))
+      .toBe('triage-stale')
+    expect(classifyIssue(['jira-autofix', 'jira-triage-not-fixable'], 'In Progress', 'Jane Doe'))
+      .toBe('triage-not-fixable')
+  })
+
+  it('returns unknown for a closed trigger without a human assignee', () => {
+    expect(classifyIssue(['jira-autofix'], 'Closed')).toBe('unknown')
+    expect(classifyIssue(['jira-autofix-candidate'], 'Resolved')).toBe('unknown')
+    expect(classifyIssue(['jira-autofix-candidate-poc'], 'Done')).toBe('unknown')
+    expect(classifyIssue(['jira-autofix'], 'Release Pending')).toBe('unknown')
+  })
+
+  it('returns triage-human-assigned for a closed trigger with a human assignee', () => {
+    expect(classifyIssue(['jira-autofix'], 'Closed', 'Jane Doe')).toBe('triage-human-assigned')
+    expect(classifyIssue(['jira-autofix-candidate-poc'], 'Release Pending', 'Jane Doe'))
+      .toBe('triage-human-assigned')
+  })
+
+  it('treats a bot contributor as the bot even with a human assignee', () => {
+    expect(classifyIssue(['jira-autofix'], 'In Progress', 'Jane Doe', ['osac-dev-bot']))
+      .toBe('autofix-ready')
+  })
+
+  it('treats a bot contributor as the bot for closed triggers', () => {
+    expect(classifyIssue(['jira-autofix'], 'Closed', 'Jane Doe', ['osac-dev-bot']))
+      .toBe('unknown')
+  })
+
+  it('returns autofix-ready for a candidate with a bot contributor and no assignee', () => {
+    expect(classifyIssue(['jira-autofix-candidate'], 'New', null, ['osac-dev-bot']))
+      .toBe('autofix-ready')
+  })
+
+  it('returns unknown for an empty or unknown status with a trigger', () => {
+    expect(classifyIssue(['jira-autofix'], '')).toBe('unknown')
+    expect(classifyIssue(['jira-autofix'], 'Unknown')).toBe('unknown')
   })
 
   it('returns triage-not-fixable for jira-triage-not-fixable', () => {
@@ -162,7 +251,7 @@ describe('classifyIssue', () => {
   })
 
   it('does not return human-assigned for bot assignees', () => {
-    expect(classifyIssue(['jira-autofix'], 'In Progress', 'osac-dev-bot')).toBe('unknown')
+    expect(classifyIssue(['jira-autofix'], 'In Progress', 'osac-dev-bot')).toBe('autofix-ready')
   })
 
   it('does not return human-assigned without jira-autofix label', () => {
@@ -213,6 +302,48 @@ describe('processIssue', () => {
     expect(result.assignee).toBe('Jane Doe')
     expect(result.pipelineState).toBe('autofix-review')
     expect(result.terminalAt).toBeNull()
+  })
+
+  it('reads contributors from customfield_10466 for classification without exposing them', () => {
+    const issue = {
+      key: 'AIPCC-124',
+      fields: {
+        summary: 'Bot researched this',
+        status: { name: 'New' },
+        priority: { name: 'Normal' },
+        created: '2026-04-16T10:00:00.000Z',
+        updated: '2026-04-17T10:00:00.000Z',
+        labels: ['jira-autofix'],
+        components: [],
+        assignee: null,
+        customfield_10466: [{ displayName: 'osac-dev-bot' }, { name: 'fallback-user' }]
+      }
+    }
+
+    const result = processIssue(issue)
+    // Bot contributor → not human-assigned; trigger with open status → autofix-ready
+    expect(result.pipelineState).toBe('autofix-ready')
+    expect(result).not.toHaveProperty('contributors')
+  })
+
+  it('uses a bot contributor named only via name (not displayName) for classification', () => {
+    const issue = {
+      key: 'AIPCC-125',
+      fields: {
+        summary: 'Closed by bot',
+        status: { name: 'Closed' },
+        created: '2026-04-16T10:00:00.000Z',
+        updated: '2026-04-17T10:00:00.000Z',
+        labels: ['jira-autofix'],
+        components: [],
+        assignee: { displayName: 'Jane Doe' },
+        customfield_10466: [{ name: 'osac-dev-bot' }]
+      }
+    }
+
+    const result = processIssue(issue)
+    // Bot contributor + closed status → unknown (not triage-human-assigned)
+    expect(result.pipelineState).toBe('unknown')
   })
 
   it('handles missing optional fields', () => {
@@ -397,6 +528,45 @@ describe('computeAutofixMetrics', () => {
     })
   })
 
+  it('uses terminalAt for terminal states in the 3months window', () => {
+    const recent = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString()
+    const old = new Date(Date.now() - 200 * 24 * 60 * 60 * 1000).toISOString()
+    const issues = [
+      // Updated recently but terminal label applied long ago — out of window
+      { updated: recent, terminalAt: old, pipelineState: 'autofix-merged', components: [] },
+      // Updated long ago but terminal label applied recently — in window
+      { updated: old, terminalAt: recent, pipelineState: 'autofix-merged', components: [] },
+      // No terminalAt — falls back to updated
+      { updated: recent, terminalAt: null, pipelineState: 'autofix-merged', components: [] }
+    ]
+    const m = computeAutofixMetrics(issues, '3months')
+    expect(m.autofixStates.merged).toBe(2)
+    expect(m.windowTotal).toBe(2)
+  })
+
+  it('counts researched in autofixTotal but not in the success rate denominator', () => {
+    const recent = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString()
+    const issues = [
+      { updated: recent, pipelineState: 'autofix-researched', components: [] },
+      { updated: recent, pipelineState: 'autofix-merged', components: [] },
+      { updated: recent, pipelineState: 'autofix-rejected', components: [] }
+    ]
+    const m = computeAutofixMetrics(issues, 'week')
+    expect(m.autofixStates.researched).toBe(1)
+    expect(m.autofixTotal).toBe(3)
+    expect(m.terminalTotal).toBe(2)
+    expect(m.successRate).toBe(50)
+  })
+
+  it('counts jira-autofix-candidate-poc issues as eligible', () => {
+    const issues = [
+      { updated: recent, labels: ['jira-autofix-candidate-poc'], pipelineState: 'triage-human-assigned' },
+      { updated: recent, labels: ['jira-triage-not-fixable'], pipelineState: 'triage-not-fixable' }
+    ]
+    const m = computeAutofixMetrics(issues, 'week')
+    expect(m.eligibleCount).toBe(1)
+  })
+
   it('does not change triage outcomes calculation', () => {
     const now = new Date()
     const recent = new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000).toISOString()
@@ -525,7 +695,7 @@ describe('buildTrendData', () => {
     expect(lastBucket.review).toBe(1)
   })
 
-  it('does not use terminalAt for existing time windows', () => {
+  it('uses terminalAt for terminal issues in non-lastWeek windows too', () => {
     const recent = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
     const old = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString()
     const issues = [
@@ -533,7 +703,7 @@ describe('buildTrendData', () => {
     ]
     const trend = buildTrendData(issues, 'week')
     const lastBucket = trend[trend.length - 1]
-    expect(lastBucket.merged).toBe(0)
+    expect(lastBucket.merged).toBe(1)
   })
 })
 

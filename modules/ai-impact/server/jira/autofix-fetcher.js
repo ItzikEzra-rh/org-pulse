@@ -4,11 +4,23 @@ const { validateJqlSafeString } = require('../config');
 const TERMINAL_LABELS = [
   'jira-autofix-merged',
   'jira-autofix-rejected',
-  'jira-autofix-max-retries'
+  'jira-autofix-max-retries',
+  'jira-autofix-researched'
 ];
 
 const TERMINAL_STATES = new Set([
-  'autofix-merged', 'autofix-rejected', 'autofix-max-retries'
+  'autofix-merged', 'autofix-rejected', 'autofix-max-retries', 'autofix-researched'
+]);
+
+// Statuses whose issues are no longer actively in the pipeline. Compared
+// against the normalized (trimmed, lowercased) Jira status name.
+const INACTIVE_STATUSES = new Set([
+  'closed', 'resolved', 'done', 'release pending', 'verified', 'on_qa'
+]);
+
+// Statuses that count as "closed" for the autofix trigger logic.
+const CLOSED_FOR_TRIGGER = new Set([
+  'closed', 'resolved', 'done', 'release pending'
 ]);
 
 // All labels from the jira-autofix triage + autofix pipelines
@@ -24,12 +36,14 @@ const TRIAGE_LABELS = [
 const AUTOFIX_LABELS = [
   'jira-autofix',
   'jira-autofix-candidate',
+  'jira-autofix-candidate-poc',
   'jira-autofix-pending',
   'jira-autofix-review',
   'jira-autofix-ci-failing',
   'jira-autofix-merged',
   'jira-autofix-rejected',
   'jira-autofix-max-retries',
+  'jira-autofix-researched',
   'jira-autofix-blocked',
   'jira-autofix-fork-user-missing'
 ];
@@ -38,53 +52,111 @@ const ALL_PIPELINE_LABELS = [...TRIAGE_LABELS, ...AUTOFIX_LABELS];
 
 const BOT_ACCOUNTS = new Set(['osac-dev-bot']);
 
+function normalizeStatus(status) {
+  return (status || '').trim().toLowerCase();
+}
+
+/**
+ * Whether an issue should be kept in the dataset. Terminal pipeline states
+ * (including autofix-researched) are always kept; everything else is dropped
+ * when its normalized Jira status is a known inactive status.
+ *
+ * @param {{ pipelineState?: string|null, status?: string|null }} issue
+ * @returns {boolean}
+ */
+function isActiveIssue(issue) {
+  if (issue && TERMINAL_STATES.has(issue.pipelineState)) return true;
+  return !INACTIVE_STATUSES.has(normalizeStatus(issue && issue.status));
+}
+
 /**
  * Map a Jira issue's pipeline labels to an Org Pulse pipeline state.
  *
- * `jira-autofix` and `jira-autofix-candidate` are treated as the same trigger:
- * the first is set when a ticket is queued for the bot, the second by the
- * triage bot when it assesses the ticket as auto-fixable. Progress labels
- * (review, CI failing, blocked) take precedence over the trigger labels.
+ * Labels are checked in three groups, in order:
+ *   1. Terminal autofix states: merged, rejected, max-retries, researched.
+ *   2. Active autofix states: blocked, ci-failing, review, pending,
+ *      fork-user-missing.
+ *   3. Triage states: security-review, not-fixable, stale, missing-info,
+ *      external, pending.
+ *
+ * If no label group matches, the jira-autofix trigger labels decide:
+ * `jira-autofix`, `jira-autofix-candidate` and `jira-autofix-candidate-poc`
+ * mean the bot was asked to fix the ticket. A trigger with an empty or
+ * unknown status yields 'unknown'. A trigger with a closed status
+ * (closed/resolved/done/release pending) yields 'triage-human-assigned'
+ * when a human (non-bot) is assigned, otherwise 'unknown'. A trigger with
+ * any other (open) status yields 'triage-human-assigned' when a human is
+ * assigned and the status is not New, otherwise 'autofix-ready'.
+ *
+ * "Bot" means the assignee or any contributor (customfield_10466) is in
+ * BOT_ACCOUNTS. Progress labels always win over the trigger labels, and
+ * triage labels beat the human-assigned fallback.
  *
  * @param {string[]} labels - Jira labels on the issue.
  * @param {string} status - Jira status name.
  * @param {string} [assignee] - Assignee display name.
+ * @param {string[]} [contributors] - Contributor display names/usernames
+ *   from customfield_10466.
  * @returns {string} Pipeline state, e.g. 'autofix-ready' or 'unknown'.
  */
-function classifyIssue(labels, status, assignee) {
+function classifyIssue(labels, status, assignee, contributors = []) {
   const labelSet = new Set(labels);
+  const normalized = normalizeStatus(status);
+  const contributorList = Array.isArray(contributors) ? contributors : [];
+  const isBot = contributorList.some(c => BOT_ACCOUNTS.has(c)) ||
+    (assignee != null && BOT_ACCOUNTS.has(assignee));
+  const humanAssignee = Boolean(assignee) && !isBot;
 
   // Terminal autofix states (check first — most specific)
   if (labelSet.has('jira-autofix-merged')) return 'autofix-merged';
   if (labelSet.has('jira-autofix-rejected')) return 'autofix-rejected';
   if (labelSet.has('jira-autofix-max-retries')) return 'autofix-max-retries';
+  if (labelSet.has('jira-autofix-researched')) return 'autofix-researched';
   // Active autofix states (blocked before pending — blocked is added when
   // the bot gets stuck after starting, but pending may not be removed)
   if (labelSet.has('jira-autofix-blocked')) return 'autofix-blocked';
-  if (labelSet.has('jira-autofix-fork-user-missing')) return 'autofix-fork-user-missing';
   if (labelSet.has('jira-autofix-ci-failing')) return 'autofix-ci-failing';
   if (labelSet.has('jira-autofix-review')) return 'autofix-review';
   if (labelSet.has('jira-autofix-pending')) return 'autofix-pending';
-  // jira-autofix is applied when a ticket is queued for the bot; jira-autofix-candidate
-  // is applied by the triage bot when it assesses the ticket as auto-fixable.
-  const autofixRequested = labelSet.has('jira-autofix') || labelSet.has('jira-autofix-candidate');
-  if (autofixRequested && status === 'New') return 'autofix-ready';
-  // Security review takes precedence over human-assigned — don't hide the reason code
+  if (labelSet.has('jira-autofix-fork-user-missing')) return 'autofix-fork-user-missing';
+  // Triage states: security review takes precedence — don't hide the reason code
   if (labelSet.has('jira-triage-security-review')) return 'triage-security-review';
-  if (autofixRequested && assignee && !BOT_ACCOUNTS.has(assignee)) return 'triage-human-assigned';
-  // Triage states
-  if (labelSet.has('jira-triage-external')) return 'triage-external';
   if (labelSet.has('jira-triage-not-fixable')) return 'triage-not-fixable';
   if (labelSet.has('jira-triage-stale')) return 'triage-stale';
   if (labelSet.has('jira-triage-missing-info')) return 'triage-missing-info';
+  if (labelSet.has('jira-triage-external')) return 'triage-external';
   if (labelSet.has('jira-triage-pending')) return 'triage-pending';
+  // Trigger labels — jira-autofix is applied when a ticket is queued for the
+  // bot; jira-autofix-candidate is applied by the triage bot when it assesses
+  // the ticket as auto-fixable; jira-autofix-candidate-poc is the PoC variant.
+  const autofixRequested = labelSet.has('jira-autofix') ||
+    labelSet.has('jira-autofix-candidate') ||
+    labelSet.has('jira-autofix-candidate-poc');
+  if (!autofixRequested) return 'unknown';
+  if (!normalized || normalized === 'unknown') return 'unknown';
+  if (CLOSED_FOR_TRIGGER.has(normalized)) {
+    return humanAssignee ? 'triage-human-assigned' : 'unknown';
+  }
+  if (humanAssignee && normalized !== 'new') return 'triage-human-assigned';
+  return 'autofix-ready';
+}
 
-  return 'unknown';
+function extractContributors(fields) {
+  const raw = fields && fields.customfield_10466;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map(function(c) {
+      if (!c) return null;
+      if (typeof c === 'string') return c;
+      return c.displayName || c.name || null;
+    })
+    .filter(Boolean);
 }
 
 function processIssue(issue) {
   const labels = issue.fields.labels || [];
   const components = (issue.fields.components || []).map(c => c.name);
+  const contributors = extractContributors(issue.fields);
 
   return {
     key: issue.key,
@@ -98,7 +170,7 @@ function processIssue(issue) {
     labels,
     components,
     assignee: issue.fields.assignee?.displayName || null,
-    pipelineState: classifyIssue(labels, issue.fields.status?.name || 'Unknown', issue.fields.assignee?.displayName || null)
+    pipelineState: classifyIssue(labels, issue.fields.status?.name || 'Unknown', issue.fields.assignee?.displayName || null, contributors)
   };
 }
 
@@ -130,8 +202,8 @@ function getLastWeekBounds() {
   return { start: lastMonday.getTime(), end: thisMonday.getTime() };
 }
 
-function issueTimestamp(issue, isLastWeek) {
-  if (isLastWeek && TERMINAL_STATES.has(issue.pipelineState) && issue.terminalAt) {
+function issueTimestamp(issue, _isLastWeek) {
+  if (TERMINAL_STATES.has(issue.pipelineState) && issue.terminalAt) {
     return Date.parse(issue.terminalAt);
   }
   return Date.parse(issue.updated);
@@ -168,7 +240,8 @@ function computeAutofixMetrics(issues, timeWindow) {
       issue.pipelineState?.startsWith('autofix-') ||
       (Array.isArray(issue.labels) && (
         issue.labels.includes('jira-autofix') ||
-        issue.labels.includes('jira-autofix-candidate')
+        issue.labels.includes('jira-autofix-candidate') ||
+        issue.labels.includes('jira-autofix-candidate-poc')
       ))
     ) {
       eligibleCount++;
@@ -185,6 +258,7 @@ function computeAutofixMetrics(issues, timeWindow) {
     merged: get('autofix-merged'),
     rejected: get('autofix-rejected'),
     maxRetries: get('autofix-max-retries'),
+    researched: get('autofix-researched'),
     blocked: get('autofix-blocked'),
     forkUserMissing: get('autofix-fork-user-missing')
   };
@@ -323,10 +397,15 @@ async function fetchAutofixData(jiraRequest, config) {
   }
   jql += ' ORDER BY created DESC';
 
-  const fields = 'summary,status,issuetype,priority,created,updated,labels,components,assignee';
+  const fields = 'summary,status,issuetype,priority,created,updated,labels,components,assignee,customfield_10466';
   const rawIssues = await fetchAllJqlResults(jiraRequest, jql, fields);
 
-  const processed = rawIssues.map(processIssue);
+  // Drop issues that are no longer in the pipeline before spending changelog
+  // fetches on them: unclassified ('unknown') and inactive-status issues.
+  // Terminal pipeline states are always kept.
+  const processed = rawIssues
+    .map(processIssue)
+    .filter(i => i.pipelineState !== 'unknown' && isActiveIssue(i));
 
   const terminalIssues = processed.filter(i => TERMINAL_STATES.has(i.pipelineState));
   const BATCH = 10;
@@ -354,6 +433,8 @@ module.exports = {
   processIssue,
   classifyIssue,
   extractTerminalAt,
+  extractContributors,
+  isActiveIssue,
   getLastWeekBounds,
   computeAutofixMetrics,
   buildTrendData,
@@ -361,5 +442,6 @@ module.exports = {
   TRIAGE_LABELS,
   AUTOFIX_LABELS,
   TERMINAL_LABELS,
-  TERMINAL_STATES
+  TERMINAL_STATES,
+  INACTIVE_STATUSES
 };
