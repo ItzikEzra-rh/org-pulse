@@ -317,13 +317,17 @@ const autofixTriageLabels = [
 
 const autofixPipelineLabels = [
   { name: 'jira-autofix', color: 'green', desc: 'Ticket is ready for the bot to pick up' },
+  { name: 'jira-autofix-candidate', color: 'green', desc: 'Triage bot assessed the ticket as auto-fixable' },
+  { name: 'jira-autofix-candidate-poc', color: 'green', desc: 'PoC variant of the autofix trigger' },
   { name: 'jira-autofix-pending', color: 'blue', desc: 'Bot is currently processing the ticket' },
   { name: 'jira-autofix-review', color: 'blue', desc: 'MR/PR created, bot is iterating on review feedback' },
   { name: 'jira-autofix-ci-failing', color: 'red', desc: 'Pipeline broken on the MR/PR, bot will retry' },
   { name: 'jira-autofix-merged', color: 'green', desc: 'MR/PR has been merged' },
   { name: 'jira-autofix-rejected', color: 'red', desc: 'MR/PR closed without merge' },
   { name: 'jira-autofix-max-retries', color: 'amber', desc: 'Bot hit its iteration limit, needs human takeover' },
+  { name: 'jira-autofix-researched', color: 'amber', desc: 'Bot researched the issue' },
   { name: 'jira-autofix-blocked', color: 'amber', desc: 'Bot can\'t proceed (e.g., missing repo URL, unfixable CI failure)' },
+  { name: 'jira-autofix-fork-user-missing', color: 'amber', desc: 'Bot\'s fork is not installed on the repository' },
   { name: 'no-autofix', color: 'gray', desc: 'Permanently excludes this ticket from triage and autofix' },
 ]
 

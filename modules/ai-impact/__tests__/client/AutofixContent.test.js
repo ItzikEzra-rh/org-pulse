@@ -127,7 +127,7 @@ describe('AutofixContent', () => {
       props: { autofixData: MOCK_DATA, loading: false, timeWindow: 'month' }
     })
     expect(wrapper.text()).toContain('Triage Outcomes')
-    expect(wrapper.text()).toContain('Ready for AI')
+    expect(wrapper.text()).toContain('Entered Autofix')
     expect(wrapper.text()).toContain('Missing Info')
     expect(wrapper.text()).toContain('Not AI-Fixable')
   })
@@ -184,6 +184,24 @@ describe('AutofixContent', () => {
     })
     return issueTable ? issueTable.findAll('tbody tr') : []
   }
+
+  it('uses terminalAt for terminal issues in every window', () => {
+    const data = {
+      ...MOCK_DATA,
+      issues: [
+        // Recently updated but terminal label added long ago — excluded from month window
+        { key: 'TEST-OLD-MERGED', summary: 'old merge', status: 'Closed', priority: 'Normal', created: daysAgo(200), updated: daysAgo(1), terminalAt: daysAgo(120), labels: ['jira-autofix-merged'], components: [], assignee: null, pipelineState: 'autofix-merged' },
+        // Updated long ago but terminal label added recently — included in month window
+        { key: 'TEST-NEW-MERGED', summary: 'recent merge', status: 'Closed', priority: 'Normal', created: daysAgo(200), updated: daysAgo(120), terminalAt: daysAgo(2), labels: ['jira-autofix-merged'], components: [], assignee: null, pipelineState: 'autofix-merged' }
+      ]
+    }
+    const wrapper = mount(AutofixContent, {
+      props: { autofixData: data, loading: false, timeWindow: 'month' }
+    })
+    const rows = findIssueTableRows(wrapper).map(row => row.text())
+    expect(rows).toContainEqual(expect.stringContaining('TEST-NEW-MERGED'))
+    expect(rows).not.toContainEqual(expect.stringContaining('TEST-OLD-MERGED'))
+  })
 
   it('filters issues by search query', async () => {
     const wrapper = mount(AutofixContent, {
@@ -436,7 +454,7 @@ describe('AutofixContent', () => {
     it('does not change triage outcomes display', () => {
       const wrapper = mount(AutofixContent, { props: { autofixData: MOCK_DATA, loading: false, timeWindow: 'month' } })
       expect(wrapper.text()).toContain('Triage Outcomes')
-      expect(wrapper.text()).toContain('Ready for AI')
+      expect(wrapper.text()).toContain('Entered Autofix')
     })
 
     it('does not change success rate display', () => {
@@ -484,11 +502,11 @@ describe('AutofixContent', () => {
       return decodeURIComponent(row.find('a').attributes('href') || '')
     }
 
-    it('Ready for AI opens key IN of autofix-* issues, not dual-labeled triage tickets', () => {
+    it('Entered Autofix opens key IN of autofix-* issues, not dual-labeled triage tickets', () => {
       const wrapper = mount(AutofixContent, {
         props: { autofixData: dualLabelData, loading: false, timeWindow: 'month' }
       })
-      const jql = jqlForSegment(wrapper, 'Ready for AI')
+      const jql = jqlForSegment(wrapper, 'Entered Autofix')
       expect(jql).toContain('key IN (')
       expect(jql).toContain('"OSAC-READY"')
       expect(jql).toContain('"OSAC-MERGED"')
