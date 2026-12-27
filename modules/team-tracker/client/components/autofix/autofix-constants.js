@@ -19,6 +19,7 @@ export const STATE_OPTIONS = [
   { value: 'autofix-merged', label: 'AI Fix Merged' },
   { value: 'autofix-rejected', label: 'AI Fix Rejected' },
   { value: 'autofix-max-retries', label: 'AI Max Retries' },
+  { value: 'autofix-researched', label: 'AI Researched' },
   { value: 'autofix-blocked', label: 'AI Blocked' },
   { value: 'autofix-fork-user-missing', label: 'Fork Not Installed' }
 ]
@@ -45,6 +46,7 @@ export function stateColorClass(state) {
   if (state === 'autofix-pending' || state === 'autofix-ready') return 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-400'
   if (state === 'autofix-rejected') return 'bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-400'
   if (state === 'autofix-max-retries') return 'bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-400'
+  if (state === 'autofix-researched') return 'bg-teal-100 dark:bg-teal-500/20 text-teal-700 dark:text-teal-400'
   if (state === 'autofix-blocked' || state === 'triage-missing-info') return 'bg-yellow-100 dark:bg-yellow-500/20 text-yellow-700 dark:text-yellow-400'
   if (state === 'triage-not-fixable') return 'bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-400'
   if (state === 'triage-stale') return 'bg-gray-100 dark:bg-gray-600/20 text-gray-600 dark:text-gray-400'
@@ -55,7 +57,7 @@ export function stateColorClass(state) {
 }
 
 export const TERMINAL_STATES = new Set([
-  'autofix-merged', 'autofix-rejected', 'autofix-max-retries'
+  'autofix-merged', 'autofix-rejected', 'autofix-max-retries', 'autofix-researched'
 ])
 
 export function getLastWeekBounds() {
@@ -69,11 +71,11 @@ export function getLastWeekBounds() {
   return { start: lastMonday.getTime(), end: thisMonday.getTime() }
 }
 
-export function issueTimestamp(issue, isLastWeek) {
-  if (isLastWeek && TERMINAL_STATES.has(issue.pipelineState) && issue.terminalAt) {
+export function issueTimestamp(issue, _isLastWeek) {
+  if (TERMINAL_STATES.has(issue.pipelineState) && issue.terminalAt) {
     return new Date(issue.terminalAt).getTime()
   }
-  return new Date(issue.created).getTime()
+  return new Date(issue.updated).getTime()
 }
 
 /**
@@ -121,6 +123,7 @@ export function computeTeamMetrics(issues, timeWindow) {
     merged: windowIssues.filter(i => i.pipelineState === 'autofix-merged').length,
     rejected: windowIssues.filter(i => i.pipelineState === 'autofix-rejected').length,
     maxRetries: windowIssues.filter(i => i.pipelineState === 'autofix-max-retries').length,
+    researched: windowIssues.filter(i => i.pipelineState === 'autofix-researched').length,
     blocked: windowIssues.filter(i => i.pipelineState === 'autofix-blocked').length,
     forkUserMissing: windowIssues.filter(i => i.pipelineState === 'autofix-fork-user-missing').length
   }
