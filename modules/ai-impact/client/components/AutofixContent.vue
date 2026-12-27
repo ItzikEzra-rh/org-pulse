@@ -513,7 +513,7 @@ const triageSegments = computed(() => {
   if (!metrics.value) return []
   const v = metrics.value.triageVerdicts
   return [
-    { label: 'Ready for AI', count: v.ready || 0, color: 'bg-green-500', textClass: 'text-green-600 dark:text-green-400', jqlOverride: buildKeysJql(i => (i.pipelineState || '').startsWith('autofix-')) },
+    { label: 'Ready for AI', count: v.ready || 0, note: 'all autofix states in window', color: 'bg-green-500', textClass: 'text-green-600 dark:text-green-400', jqlOverride: buildKeysJql(i => (i.pipelineState || '').startsWith('autofix-')) },
     { label: 'Missing Info', count: v.missingInfo || 0, color: 'bg-yellow-500', textClass: 'text-yellow-600 dark:text-yellow-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-missing-info') },
     { label: 'Not AI-Fixable', count: v.notFixable || 0, color: 'bg-red-500', textClass: 'text-red-600 dark:text-red-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-not-fixable') },
     { label: 'External Reporter', count: v.external || 0, color: 'bg-purple-500', textClass: 'text-purple-600 dark:text-purple-400', jqlOverride: buildKeysJql(i => i.pipelineState === 'triage-external') },
@@ -843,6 +843,7 @@ function buildHumanAssignedJql() {
                 <div class="flex items-center gap-2">
                   <span class="w-2.5 h-2.5 rounded-sm shrink-0" :class="seg.color" />
                   <span class="text-sm text-gray-600 dark:text-gray-300">{{ seg.label }}</span>
+                  <span v-if="seg.note" class="text-[10px] text-gray-400 dark:text-gray-500">{{ seg.note }}</span>
                 </div>
                 <div class="flex items-center gap-2">
                   <a

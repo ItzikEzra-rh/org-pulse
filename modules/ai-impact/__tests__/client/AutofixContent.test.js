@@ -502,6 +502,17 @@ describe('AutofixContent', () => {
       return decodeURIComponent(row.find('a').attributes('href') || '')
     }
 
+    it('Ready for AI legend row shows the all-autofix-states-in-window note', () => {
+      const wrapper = mount(AutofixContent, {
+        props: { autofixData: dualLabelData, loading: false, timeWindow: 'month' }
+      })
+      const row = wrapper.findAll('[class*="space-y-2.5"] > div').find(r =>
+        r.findAll('span').some(s => s.text() === 'Ready for AI')
+      )
+      expect(row, 'legend row for "Ready for AI"').toBeTruthy()
+      expect(row.text()).toContain('all autofix states in window')
+    })
+
     it('Ready for AI opens key IN of autofix-* issues, not dual-labeled triage tickets', () => {
       const wrapper = mount(AutofixContent, {
         props: { autofixData: dualLabelData, loading: false, timeWindow: 'month' }

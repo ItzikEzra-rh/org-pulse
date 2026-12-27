@@ -236,7 +236,10 @@ Ready for AI = autofix-ready + autofix-pending + autofix-review
 ```
 
 This aggregate tells you how many triaged issues were deemed suitable for the
-autofix pipeline, regardless of their current position within it.
+autofix pipeline, regardless of their current position within it. The UI shows
+an "all autofix states in window" note beside the Ready for AI label to make
+clear that the count spans every autofix state in the window, not just the
+current queue.
 
 ---
 
