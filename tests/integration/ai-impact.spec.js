@@ -768,9 +768,9 @@ test.describe('AI Impact Views @ai-impact', () => {
           fetchedAt: created,
           jiraHost: 'https://redhat.atlassian.net',
           metrics: {
-            triageTotal: 2,
+            triageTotal: 3,
             triageVerdicts: {
-              ready: 1, missingInfo: 0, notFixable: 0, stale: 1, pending: 0,
+              ready: 1, missingInfo: 1, notFixable: 0, stale: 1, pending: 0,
               external: 0, securityReview: 0, humanAssigned: 0
             },
             autofixStates: {
@@ -779,22 +779,31 @@ test.describe('AI Impact Views @ai-impact', () => {
             },
             autofixTotal: 1,
             successRate: 0,
-            windowTotal: 2,
-            totalIssues: 2,
+            windowTotal: 3,
+            totalIssues: 3,
             eligibleCount: 1,
-            eligibilityRate: 50
+            eligibilityRate: 33,
+            staleReminders: 2
           },
           trendData: [],
           issues: [
             {
               key: 'OSAC-READY', summary: 'queued', status: 'New', issueType: 'Bug',
               priority: 'Normal', created, updated: created, components: [],
-              assignee: null, pipelineState: 'autofix-ready'
+              assignee: null, labels: ['jira-autofix'], pipelineState: 'autofix-ready'
             },
             {
-              key: 'OSAC-STALE', summary: 'stale leftover jira-autofix', status: 'New',
+              key: 'OSAC-STALE', summary: 'stale ticket flagged by triage', status: 'New',
               issueType: 'Bug', priority: 'Normal', created, updated: created,
-              components: [], assignee: null, pipelineState: 'triage-stale'
+              components: [], assignee: null, labels: ['jira-triage-stale'],
+              pipelineState: 'triage-stale'
+            },
+            {
+              key: 'OSAC-STALE-MISSING', summary: 'stale-flagged ticket awaiting reporter', status: 'New',
+              issueType: 'Bug', priority: 'Normal', created, updated: created,
+              components: [], assignee: null,
+              labels: ['jira-triage-stale', 'jira-triage-missing-info'],
+              pipelineState: 'triage-missing-info'
             }
           ]
         })
@@ -816,6 +825,20 @@ test.describe('AI Impact Views @ai-impact', () => {
     expect(jql).toContain('OSAC-READY');
     expect(jql).not.toContain('OSAC-STALE');
     expect(jql).not.toContain('assignee is EMPTY');
+
+    // Stale-flagged ticket whose missing-info verdict won: reminder badge visible.
+    const missingRow = page.locator('tbody tr').filter({
+      has: page.getByRole('link', { name: 'OSAC-STALE-MISSING', exact: true })
+    });
+    await expect(missingRow).toHaveCount(1);
+    await expect(missingRow.locator('span[title="No update for 14+ days"]')).toBeVisible();
+
+    // Stale-only ticket: no reminder badge (state badge already reads Stale).
+    const staleRow = page.locator('tbody tr').filter({
+      has: page.getByRole('link', { name: 'OSAC-STALE', exact: true })
+    });
+    await expect(staleRow).toHaveCount(1);
+    await expect(staleRow.locator('span[title="No update for 14+ days"]')).toHaveCount(0);
 
     expect(page.errors).toHaveLength(0);
   });
