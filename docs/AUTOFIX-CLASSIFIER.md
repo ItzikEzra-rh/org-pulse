@@ -107,15 +107,16 @@ The assignee is not used to detect the bot.
 | 9 | `autofix-fork-user-missing` | `jira-autofix-fork-user-missing` in labels | — | — |
 | 10 | `triage-security-review` | `jira-triage-security-review` in labels | — | — |
 | 11 | `triage-not-fixable` | `jira-triage-not-fixable` in labels | — | — |
-| 12 | `triage-stale` | `jira-triage-stale` in labels | — | — |
-| 13 | `triage-missing-info` | `jira-triage-missing-info` in labels | — | — |
-| 14 | `triage-external` | `jira-triage-external` in labels | — | — |
-| 15 | `triage-pending` | `jira-triage-pending` in labels | — | — |
-| 16 | *(trigger logic)* | `jira-autofix` \|\| `jira-autofix-candidate` \|\| `jira-autofix-candidate-poc` in labels | see below | see below |
+| 12 | `triage-missing-info` | `jira-triage-missing-info` in labels | — | — |
+| 13 | `triage-external` | `jira-triage-external` in labels | — | — |
+| 14 | `triage-pending` | `jira-triage-pending` in labels | — | — |
+| 15 | *(trigger logic)* | `jira-autofix` \|\| `jira-autofix-candidate` \|\| `jira-autofix-candidate-poc` in labels | see below | see below |
+| 16 | `triage-stale` | `jira-triage-stale` in labels (only when no verdict matched and no trigger label is present) | — | — |
 | — | `unknown` | No rule matched, or trigger with empty/unknown status | — | — |
 
-Trigger-label outcomes (priority 16), evaluated only when no label above
-matched:
+Trigger-label outcomes (priority 15), evaluated only when no triage verdict
+matched. When a trigger label is present the trigger block always decides —
+including `unknown`; `jira-triage-stale` is not consulted in that case:
 
 | Condition | Result |
 |-----------|--------|
@@ -129,7 +130,7 @@ matched:
 
 - **Earlier rules shadow later ones.** An issue with both
   `jira-autofix-blocked` and `jira-triage-stale` classifies as
-  `autofix-blocked` (priority 5), never `triage-stale` (priority 12).
+  `autofix-blocked` (priority 5), never `triage-stale` (priority 16).
 
 - **Terminal states first.** Rules 1–4 are terminal autofix outcomes checked
   before any active or triage state, ensuring finality.
@@ -153,8 +154,20 @@ matched:
   is evaluated before the trigger logic, so a security-flagged issue shows as
   security review, not deferred to human.
 
-- **Triage labels beat human-assigned.** All triage-state rules (10–15) run
-  before the trigger logic, so e.g. missing-info wins over a human assignee.
+- **Triage verdicts beat human-assigned.** All triage-verdict rules (10–14)
+  run before the trigger logic, so e.g. missing-info wins over a human
+  assignee.
+
+- **Stale is a reminder, not a verdict.** `jira-triage-stale` is checked only
+  after the trigger block (rule 16), and only when no trigger label is present
+  at all. It never overrides a triage verdict or a trigger outcome:
+  stale + missing-info → `triage-missing-info`; stale + trigger with status
+  `New` → `autofix-ready`; stale + trigger with open status and a human
+  assignee → `triage-human-assigned`; stale + trigger with closed status and
+  no human → `unknown`. It yields `triage-stale` only when no verdict matched
+  and no trigger label is present. In the UI it additionally appears as a
+  small `stale` reminder badge next to the pipeline-state badge for issues
+  carrying `jira-triage-stale` whose `pipelineState` is not `triage-stale`.
 
 - **`triage-human-assigned` is synthetic.** No Jira label maps to it directly.
   It is derived from a trigger label + non-empty assignee + no bot contributor.
@@ -206,6 +219,17 @@ color class used for badges.
 | `autofix-blocked` | AI Blocked | yellow |
 | `autofix-fork-user-missing` | Fork Not Installed | amber |
 | `unknown` | *(raw state string)* | gray |
+
+**Stale reminder badge.** Independent of the pipeline-state badge, the issue
+table renders a small amber `stale` badge next to the state badge whenever an
+issue's labels include `jira-triage-stale` and its `pipelineState` is not
+`triage-stale`. Tooltip: `No update for 14+ days`. It is not shown for
+stale-only issues — their state badge already reads **Stale**. The Triage
+Outcomes panel additionally shows an `N flagged` note next to the Stale legend
+entry, where `N` is `staleReminders` (see §11) — the number of in-window
+issues carrying the stale label, including those in other states. The note is
+visible on the Stale legend row, which itself only renders when the stale
+verdict count is greater than zero.
 
 ---
 
@@ -260,7 +284,14 @@ These examples are validated by the test suite:
 | `jira-autofix-pending`, `jira-autofix-blocked` | any | any | `autofix-blocked` | Rule 5 beats rule 8 |
 | `jira-triage-not-fixable`, `jira-triage-security-review` | any | any | `triage-security-review` | Rule 10 beats rule 11 |
 | `jira-autofix`, `jira-triage-security-review` | Open | Jane Doe | `triage-security-review` | Rule 10 beats the trigger logic |
-| `jira-autofix`, `jira-triage-missing-info` | In Progress | Jane Doe | `triage-missing-info` | Triage labels (rule 13) beat human-assigned |
+| `jira-autofix`, `jira-triage-missing-info` | In Progress | Jane Doe | `triage-missing-info` | Triage verdicts (rule 12) beat human-assigned |
+| `jira-triage-stale`, `jira-triage-missing-info` | any | any | `triage-missing-info` | Triage verdict (rule 12) beats stale (rule 16) |
+| `jira-triage-stale`, `jira-triage-not-fixable` | any | any | `triage-not-fixable` | Triage verdict (rule 11) beats stale (rule 16) |
+| `jira-triage-stale`, `jira-triage-security-review` | any | any | `triage-security-review` | Triage verdict (rule 10) beats stale (rule 16) |
+| `jira-triage-stale`, `jira-triage-pending` | any | any | `triage-pending` | Triage verdict (rule 14) beats stale (rule 16) |
+| `jira-autofix`, `jira-triage-stale` | New | any | `autofix-ready` | Stale (rule 16) never overrides the trigger |
+| `jira-autofix`, `jira-triage-stale` | In Progress | Jane Doe | `triage-human-assigned` | Stale (rule 16) never overrides the trigger |
+| `jira-autofix`, `jira-triage-stale` | Closed | *(none)* | `unknown` | Trigger with closed status, no human → `unknown`; stale not consulted |
 | `jira-autofix-review` | In Progress | Jane Doe | `autofix-review` | Autofix sub-state labels (rule 7) beat human-assigned |
 | `jira-autofix` | New | any | `autofix-ready` | Trigger + open status, no human assignee |
 | `jira-autofix` | In Progress | Jane Doe | `triage-human-assigned` | Open status, human assignee, not New |
@@ -269,7 +300,7 @@ These examples are validated by the test suite:
 | `jira-autofix` | Closed | *(none)* | `unknown` | Closed status, no human assignee |
 | `jira-autofix` | Closed | Jane Doe | `triage-human-assigned` | Closed status with human assignee |
 | `jira-autofix-candidate-poc` | New | *(none)* | `autofix-ready` | candidate-poc is a trigger like jira-autofix |
-| `jira-triage-stale` | Open | Jane Doe | `triage-stale` | Rule 12: assignee is irrelevant for triage-stale (no trigger label) |
+| `jira-triage-stale` | Open | Jane Doe | `triage-stale` | Rule 16: only when no verdict matched and no trigger label is present (assignee is irrelevant) |
 
 ---
 
@@ -356,7 +387,10 @@ issues the dashboard counted.
 A feasibility analysis determined that **all 17 pipelineState values are
 logically expressible** as precedence-aware JQL using standard Jira Cloud
 operators. Each state's JQL would include a base label condition plus
-`labels NOT IN (...)` clauses to exclude all higher-priority labels. The
+`labels NOT IN (...)` clauses to exclude all higher-priority labels. For
+`triage-stale` the base condition additionally excludes the trigger labels
+(`jira-autofix`, `jira-autofix-candidate`, `jira-autofix-candidate-poc`),
+matching its rule 16 placement after the trigger block. The
 `triage-human-assigned` state requires the most complex query (combining label
 presence, status inequality, non-empty assignee, and bot-account exclusion via
 `accountId`).
@@ -428,6 +462,15 @@ consumed by the UI:
 | `successRate` | `round(merged / (merged + rejected + maxRetries) * 100)` |
 | `eligibleCount` | Union: `autofix-*` state OR `jira-autofix`/`jira-autofix-candidate`/`jira-autofix-candidate-poc` label |
 | `eligibilityRate` | `round(eligibleCount / windowTotal * 100)` |
+| `staleReminders` | In-window issues whose labels include `jira-triage-stale`, regardless of pipelineState. Backs the `N flagged` note on the Stale legend row. |
+
+`staleReminders` deliberately differs from `triageVerdicts.stale`: the
+verdict count is the number of issues whose first-match state is
+`triage-stale` (rule 16, stale-only issues), while `staleReminders` counts
+the stale label on *every* in-window issue, including those decided by a
+verdict or the trigger block (e.g. stale + missing-info → `triage-missing-info`).
+When filters are active the client recomputes both from the filtered issue
+set; without filters the server-provided values are served as-is.
 
 ---
 
